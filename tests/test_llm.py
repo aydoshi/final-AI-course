@@ -1,0 +1,250 @@
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from google.genai import errors, types
+
+from factcheck import llm
+from factcheck.config import GEMINI_KEY_ENV, LLM_TIMEOUT_SECONDS, MODEL_NAME
+from factcheck.llm import LLMError, Usage, call_llm
+
+FAKE_KEY = "fake-key-1234567890"
+
+FINISH_TOOL = {
+    "name": "finish",
+    "description": "Give the final verdict.",
+    "parameters_json_schema": {
+        "type": "object",
+        "properties": {"verdict": {"type": "string"}},
+        "required": ["verdict"],
+    },
+}
+
+
+class FakeClient:
+    """Stands in for genai.Client: returns a prepared response or raises an error."""
+
+    def __init__(self, response=None, error=None):
+        self.response = response
+        self.error = error
+        self.sent = None
+        self.models = SimpleNamespace(generate_content=self.generate_content)
+
+    def generate_content(self, **kwargs):
+        self.sent = kwargs
+        if self.error is not None:
+            raise self.error
+        return self.response
+
+
+def make_response(parts, prompt_tokens=10, output_tokens=5, thought_tokens=None, with_usage=True):
+    usage = None
+    if with_usage:
+        usage = types.GenerateContentResponseUsageMetadata(
+            prompt_token_count=prompt_tokens,
+            candidates_token_count=output_tokens,
+            thoughts_token_count=thought_tokens,
+        )
+    content = types.Content(role="model", parts=parts)
+    return types.GenerateContentResponse(
+        candidates=[types.Candidate(content=content)], usage_metadata=usage
+    )
+
+
+def function_part(name, args):
+    return types.Part(function_call=types.FunctionCall(name=name, args=args))
+
+
+def send(client, usage=None, force_tool=None):
+    return call_llm(
+        client,
+        messages=[llm.user_message("Is the sky blue?")],
+        system_prompt="You are a fact checker.",
+        tools=[FINISH_TOOL],
+        usage=usage or Usage(),
+        force_tool=force_tool,
+    )
+
+
+@pytest.fixture(autouse=True)
+def fake_key(monkeypatch):
+    monkeypatch.setenv(GEMINI_KEY_ENV, FAKE_KEY)
+
+
+# --- parsing ---
+
+
+def test_text_answer_is_parsed():
+    result = send(FakeClient(make_response([types.Part.from_text(text="Hello")])))
+    assert result.text == "Hello"
+    assert result.tool_calls == []
+
+
+def test_tool_call_is_parsed():
+    response = make_response([function_part("finish", {"verdict": "TRUE"})])
+    result = send(FakeClient(response))
+    assert result.tool_calls[0].name == "finish"
+    assert result.tool_calls[0].arguments == {"verdict": "TRUE"}
+
+
+def test_several_tool_calls_keep_order():
+    response = make_response(
+        [function_part("search", {"query": "a"}), function_part("search", {"query": "b"})]
+    )
+    result = send(FakeClient(response))
+    assert [call.arguments["query"] for call in result.tool_calls] == ["a", "b"]
+
+
+def test_model_content_is_kept_unchanged():
+    part = function_part("finish", {"verdict": "TRUE"})
+    part.thought_signature = b"signature"
+    response = make_response([part])
+    result = send(FakeClient(response))
+    assert result.model_content is response.candidates[0].content
+    assert result.model_content.parts[0].thought_signature == b"signature"
+
+
+def test_thought_text_is_not_part_of_the_answer():
+    parts = [types.Part(text="thinking...", thought=True), types.Part.from_text(text="Answer")]
+    assert send(FakeClient(make_response(parts))).text == "Answer"
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        types.GenerateContentResponse(candidates=[]),
+        types.GenerateContentResponse(candidates=[types.Candidate(content=None)]),
+        make_response([]),
+    ],
+)
+def test_empty_response_is_an_error(response):
+    with pytest.raises(LLMError, match="No valid answer"):
+        send(FakeClient(response))
+
+
+# --- usage counting ---
+
+
+def test_tokens_are_added_to_usage():
+    usage = Usage()
+    response = make_response([types.Part.from_text(text="Hi")], 100, 20, thought_tokens=30)
+    send(FakeClient(response), usage)
+    send(FakeClient(response), usage)
+    assert usage == Usage(requests=2, input_tokens=200, output_tokens=100)
+
+
+def test_missing_usage_metadata_counts_zero_tokens():
+    usage = Usage()
+    send(FakeClient(make_response([types.Part.from_text(text="Hi")], with_usage=False)), usage)
+    assert usage == Usage(requests=1, input_tokens=0, output_tokens=0)
+
+
+def test_failed_request_is_still_counted():
+    usage = Usage()
+    with pytest.raises(LLMError):
+        send(FakeClient(error=httpx.ConnectError("no network")), usage)
+    assert usage.requests == 1
+    assert usage.input_tokens == 0
+
+
+# --- request contents ---
+
+
+def test_request_contains_model_prompt_and_tools():
+    client = FakeClient(make_response([types.Part.from_text(text="Hi")]))
+    send(client)
+    config = client.sent["config"]
+    assert client.sent["model"] == MODEL_NAME
+    assert config.system_instruction == "You are a fact checker."
+    assert config.tools[0].function_declarations[0].name == "finish"
+    assert config.tool_config is None
+
+
+def test_force_tool_sets_mode_any_with_one_name():
+    client = FakeClient(make_response([function_part("finish", {"verdict": "TRUE"})]))
+    send(client, force_tool="finish")
+    calling = client.sent["config"].tool_config.function_calling_config
+    assert calling.mode == types.FunctionCallingConfigMode.ANY
+    assert calling.allowed_function_names == ["finish"]
+
+
+def test_tool_result_message():
+    message = llm.tool_result_message("search", {"results": []})
+    assert message.parts[0].function_response.name == "search"
+    assert message.parts[0].function_response.response == {"results": []}
+
+
+# --- errors ---
+
+
+def api_error(error_class, code, message):
+    return error_class(code, {"error": {"code": code, "message": message, "status": "X"}})
+
+
+@pytest.mark.parametrize(
+    "error, code, retryable",
+    [
+        (api_error(errors.ClientError, 429, "rate limit"), 429, True),
+        (api_error(errors.ServerError, 503, "overloaded"), 503, True),
+        (api_error(errors.ClientError, 400, "bad request"), 400, False),
+        (api_error(errors.ClientError, 403, "permission denied"), 403, False),
+    ],
+)
+def test_api_errors_are_classified(error, code, retryable):
+    with pytest.raises(LLMError) as caught:
+        send(FakeClient(error=error))
+    assert caught.value.status_code == code
+    assert caught.value.retryable is retryable
+
+
+def test_api_error_keeps_original_text():
+    text = "Quota exceeded for metric: generate_content_free_tier_requests, limit: 500"
+    with pytest.raises(LLMError) as caught:
+        send(FakeClient(error=api_error(errors.ClientError, 429, text)))
+    assert text in caught.value.message
+
+
+@pytest.mark.parametrize(
+    "error", [httpx.ReadTimeout("timed out"), httpx.ConnectError("no network")]
+)
+def test_network_errors_are_retryable(error):
+    with pytest.raises(LLMError) as caught:
+        send(FakeClient(error=error))
+    assert caught.value.retryable is True
+    assert caught.value.status_code is None
+
+
+def test_api_key_never_appears_in_error_message():
+    error = httpx.ConnectError(f"cannot reach https://example.com/?key={FAKE_KEY}")
+    with pytest.raises(LLMError) as caught:
+        send(FakeClient(error=error))
+    assert FAKE_KEY not in caught.value.message
+    assert FAKE_KEY not in str(caught.value)
+    assert "***" in caught.value.message
+
+
+def test_api_key_never_appears_in_api_error_message():
+    error = api_error(errors.ClientError, 400, f"API key {FAKE_KEY} not valid")
+    with pytest.raises(LLMError) as caught:
+        send(FakeClient(error=error))
+    assert FAKE_KEY not in str(caught.value)
+
+
+# --- client creation ---
+
+
+def test_missing_key_gives_clear_error(monkeypatch):
+    monkeypatch.setattr(llm, "load_dotenv", lambda: None)  # never read the real .env
+    monkeypatch.delenv(GEMINI_KEY_ENV)
+    with pytest.raises(LLMError, match=f"{GEMINI_KEY_ENV} is not set"):
+        llm.create_client()
+
+
+def test_create_client_loads_dotenv_and_passes_timeout_in_ms(monkeypatch):
+    calls = []
+    monkeypatch.setattr(llm, "load_dotenv", lambda: calls.append("load_dotenv"))
+    monkeypatch.setattr(llm.genai, "Client", lambda **kwargs: kwargs)
+    kwargs = llm.create_client()
+    assert calls == ["load_dotenv"]
+    assert kwargs["api_key"] == FAKE_KEY
+    assert kwargs["http_options"].timeout == LLM_TIMEOUT_SECONDS * 1000

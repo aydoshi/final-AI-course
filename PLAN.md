@@ -42,7 +42,7 @@ The CLI, UI and evaluation all call the same `run_agent` function, so we measure
 | Part | Choice |
 |---|---|
 | Language | Python |
-| LLM | Gemini 3.5 Flash-Lite, free tier (confirmed in F3, see DECISIONS.md entry 28; F4 pending) |
+| LLM | Gemini 3.5 Flash-Lite, free tier (confirmed in F3 and F4, see DECISIONS.md entries 28 and 30) |
 | Search | Tavily, free tier (confirmed in F3, see DECISIONS.md entry 28) |
 | Page reading | `httpx` and `trafilatura` |
 | Data validation | Pydantic |
@@ -114,18 +114,18 @@ Dotted arrows are optional. Collecting claims (V1) can start right after F1. The
 
 ### Stage F. Foundation
 
-- [ ] **F1. Planning files** (P0, S; depends on: none)
+- [x] **F1. Planning files** (P0, S; depends on: none)
   - Commit `PLAN.md` before any code
   - Write `AGENTS.md`: project rules, code style and limits for the coding agent
   - Start `DECISIONS.md` and `agent-logs/`
-- [ ] **F2. Repository setup** (P0, S; depends on: F1)
+- [x] **F2. Repository setup** (P0, S; depends on: F1)
   - Create the folder structure and `requirements.txt`
   - Add `.gitignore` and `.env.example`; keep real keys only in `.env`
-- [ ] **F3. Service check** (P0, S; depends on: F2)
+- [x] **F3. Service check** (P0, S; depends on: F2)
   - Create Gemini and Tavily keys without adding a card
   - Check every limit in the table below
   - Record the real values in `DECISIONS.md`
-- [ ] **F4. Model check** (P0, S; depends on: F3)
+- [x] **F4. Model check** (P0, S; depends on: F3)
   - Try tool calling on 5 simple claims
   - Keep the model or choose a replacement
 

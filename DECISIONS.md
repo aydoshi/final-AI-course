@@ -208,3 +208,26 @@ Reasons come from those files, the proposal, the course requirements or our plan
   - The check used one function and simple claims, with no search or page text, so it does not show how the model reasons on real evidence. That is tested in R3.
   - The call forced the `finish` function. Choosing between `search`, `read_page` and `finish` is untested and belongs to A4.
   - 5 of the 500 daily requests were used.
+
+### 31. proposed_verdict in the result
+
+- **Decision:** `CheckResult` stores `proposed_verdict`, the model's verdict before code downgrades it. It is `None` when the model gave no verdict.
+- **Reason:** Code may downgrade `TRUE` or `FALSE` to `NOT ENOUGH DATA` when no quote is found on the page. Without the original verdict, we cannot tell how often this happens or whether the model was right before the downgrade. The field was not in `PLAN.md`; it was raised while planning A1 and approved.
+- **Consequences:**
+  - The analysis (V10) can count downgrades and compare the model's verdicts with the final ones.
+  - The field is only a record. Code never uses it to upgrade a verdict.
+  - It will be saved in the cache (R2) and in evaluation results (V3) together with the final verdict.
+
+### 32. Timeout for Gemini requests
+
+- **Decision:** One Gemini request may take at most 60 seconds (`LLM_TIMEOUT_SECONDS` in `config.py`). This is a new limit, not listed in `PLAN.md`.
+- **Reason:** Without a timeout, a request with no answer could block a check for a long time, and the evaluation run with it. The value was approved while planning A2. The google-genai SDK (version 3.8.0) expects the timeout in milliseconds (`HttpOptions.timeout`: "Timeout for the request in milliseconds."), so the code passes `LLM_TIMEOUT_SECONDS * 1000`.
+- **Consequences:**
+  - A request that runs longer fails with `LLMError` marked as retryable. Retries are added in R1.
+  - The SDK makes no retries of its own by default, so each call counts as exactly one request.
+  - A slow but valid answer after 60 seconds is lost. If R3 shows timeouts on normal claims, the value is reviewed and the change recorded here.
+
+### 33. Thought-signature claim was not confirmed
+
+- **What happened:** While planning A2, the coding agent said that Gemini 3 models require thought signatures to be sent back in function-calling history. We asked for the documentation page. The pages on aistudio.google.com (thought-signatures, thinking#signatures, function-calling) did not state (the function-calling page was only partly read word for word) this requirement for `generateContent`.
+- **Change:** `LLMResponse.model_content` is kept, because appending the model's message unchanged keeps any signatures in its parts. Whether they are required is checked in A4 with a real multi-step history.

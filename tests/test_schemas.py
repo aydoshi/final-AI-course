@@ -1,0 +1,125 @@
+import pytest
+from pydantic import ValidationError
+
+from factcheck.schemas import CheckResult, Claim, Quote, Step
+
+
+def make_quote(url: str = "https://example.com/a") -> Quote:
+    return Quote(text="Water boils at 100 C.", url=url, stance="supports")
+
+
+def make_result(**changes) -> CheckResult:
+    fields = {
+        "claim": "Water boils at 100 C at sea level.",
+        "verdict": "TRUE",
+        "explanation": "The page states it.",
+        "quotes": [make_quote()],
+        "steps": [Step(number=1, action="search", argument="water boiling point")],
+    }
+    fields.update(changes)
+    return CheckResult(**fields)
+
+
+def test_valid_objects_are_created():
+    result = make_result()
+    assert result.verdict == "TRUE"
+    assert result.quotes[0].stance == "supports"
+    assert result.steps[0].action == "search"
+
+
+def test_claim_text_is_stripped():
+    assert Claim(text="  The sky is blue.  ").text == "The sky is blue."
+
+
+@pytest.mark.parametrize("text", ["", "   "])
+def test_empty_claim_is_rejected(text):
+    with pytest.raises(ValidationError):
+        Claim(text=text)
+
+
+@pytest.mark.parametrize("field", ["text", "url"])
+@pytest.mark.parametrize("value", ["", "   "])
+def test_empty_quote_text_or_url_is_rejected(field, value):
+    fields = {"text": "Some quote.", "url": "https://example.com", "stance": "supports"}
+    fields[field] = value
+    with pytest.raises(ValidationError):
+        Quote(**fields)
+
+
+def test_unknown_verdict_is_rejected():
+    with pytest.raises(ValidationError):
+        make_result(verdict="MOSTLY TRUE")
+
+
+def test_unknown_proposed_verdict_is_rejected():
+    with pytest.raises(ValidationError):
+        make_result(proposed_verdict="MAYBE")
+
+
+def test_unknown_stance_is_rejected():
+    with pytest.raises(ValidationError):
+        Quote(text="Some quote.", url="https://example.com", stance="neutral")
+
+
+def test_unknown_action_is_rejected():
+    with pytest.raises(ValidationError):
+        Step(number=1, action="delete_file")
+
+
+def test_step_number_starts_at_one():
+    with pytest.raises(ValidationError):
+        Step(number=0, action="finish")
+
+
+def test_extra_field_is_rejected():
+    with pytest.raises(ValidationError):
+        Quote(text="Q.", url="https://example.com", stance="supports", verified=True)
+
+
+def test_defaults():
+    result = make_result()
+    assert result.quotes[0].found_on_page is False
+    assert result.cached is False
+    assert result.proposed_verdict is None
+    assert result.error is None
+
+
+def test_error_verdict_needs_error_message():
+    with pytest.raises(ValidationError):
+        make_result(verdict="ERROR")
+    with pytest.raises(ValidationError):
+        make_result(verdict="ERROR", error="   ")
+
+
+def test_error_verdict_with_message_is_valid():
+    result = make_result(verdict="ERROR", error="Gemini quota exceeded", quotes=[])
+    assert result.error == "Gemini quota exceeded"
+
+
+def test_real_verdict_with_error_is_rejected():
+    with pytest.raises(ValidationError):
+        make_result(verdict="TRUE", error="something failed")
+
+
+def test_links_are_unique_and_keep_order():
+    quotes = [make_quote("https://b.com"), make_quote("https://a.com"), make_quote("https://b.com")]
+    assert make_result(quotes=quotes).links == ["https://b.com", "https://a.com"]
+
+
+def test_links_are_not_written_to_json():
+    assert "links" not in make_result().model_dump()
+
+
+def test_json_round_trip():
+    result = make_result(
+        verdict="NOT ENOUGH DATA",
+        proposed_verdict="TRUE",
+        cached=True,
+        steps=[
+            Step(number=1, action="search", argument="q", summary="3 results"),
+            Step(number=2, action="read_page", argument="https://x.com", error="timeout"),
+        ],
+    )
+    restored = CheckResult.model_validate_json(result.model_dump_json())
+    assert restored == result
+    assert restored.proposed_verdict == "TRUE"
