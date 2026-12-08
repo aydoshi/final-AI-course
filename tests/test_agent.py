@@ -165,7 +165,8 @@ def test_last_call_is_forced_to_finish(monkeypatch):
     replies.append(reply(finish_call()))
     result, fake_llm, _ = run(monkeypatch, replies)
     assert fake_llm.force_tools == [None] * (MAX_LLM_CALLS - 1) + ["finish"]
-    assert result.verdict == "TRUE"
+    assert result.proposed_verdict == "TRUE"
+    assert result.verdict == "NOT ENOUGH DATA"  # its quote is from a page it did not read
 
 
 def test_finish_ends_the_check_early(monkeypatch):
@@ -174,8 +175,8 @@ def test_finish_ends_the_check_early(monkeypatch):
     result, fake_llm, _ = run(monkeypatch, replies, llm_usage=llm_usage)
     assert fake_llm.calls == 2
     assert llm_usage.requests == 2
-    assert result.verdict == "TRUE"
     assert result.proposed_verdict == "TRUE"
+    assert result.verdict == "NOT ENOUGH DATA"  # its quote is from a page it did not read
     assert result.explanation == VALID_FINISH["explanation"]
     assert result.error is None
 
@@ -206,7 +207,8 @@ def test_fourth_search_is_refused_without_calling_tavily(monkeypatch):
     searches_left = [fake_llm.tool_results(n)[0][1]["searches_left"] for n in (1, 2, 3)]
     assert searches_left == [2, 1, 0]
     assert "Search limit reached" in fake_llm.tool_results(4)[0][1]["error"]
-    assert result.verdict == "TRUE"
+    assert result.proposed_verdict == "TRUE"
+    assert result.verdict == "NOT ENOUGH DATA"  # its quote is from a page it did not read
 
 
 def test_empty_query_does_not_use_a_search(monkeypatch):
@@ -229,7 +231,8 @@ def test_unknown_tool_gets_an_error_and_no_step(monkeypatch):
     assert name == "delete_files"
     assert "Unknown tool 'delete_files'" in response["error"]
     assert [step.action for step in result.steps] == ["finish"]
-    assert result.verdict == "TRUE"
+    assert result.proposed_verdict == "TRUE"
+    assert result.verdict == "NOT ENOUGH DATA"  # its quote is from a page it did not read
 
 
 def test_text_only_reply_gets_a_reminder(monkeypatch):
@@ -239,7 +242,8 @@ def test_text_only_reply_gets_a_reminder(monkeypatch):
     assert reminder.role == "user"
     assert reminder.parts[0].text == agent.TOOL_CALL_REMINDER
     assert result.steps[0].action == "finish"
-    assert result.verdict == "TRUE"
+    assert result.proposed_verdict == "TRUE"
+    assert result.verdict == "NOT ENOUGH DATA"  # its quote is from a page it did not read
 
 
 # --- malformed finish ---
@@ -264,7 +268,8 @@ def test_malformed_finish_is_rejected_and_the_model_can_retry(monkeypatch, bad_a
     assert result.steps[0].action == "finish"
     assert result.steps[0].error.startswith("invalid arguments:")
     assert "finish rejected" in fake_llm.tool_results(1)[0][1]["error"]
-    assert result.verdict == "FALSE"
+    assert result.proposed_verdict == "FALSE"
+    assert result.verdict == "NOT ENOUGH DATA"  # its quote is from a page it did not read
 
 
 def test_malformed_finish_on_last_call_gives_error(monkeypatch):
@@ -298,7 +303,8 @@ def test_valid_finish_wins_over_other_calls_in_the_same_reply(monkeypatch):
     assert result.steps[0].argument == "extra search"
     assert result.steps[0].error == agent.SKIPPED_ERROR
     assert result.steps[1].error is None
-    assert result.verdict == "TRUE"
+    assert result.proposed_verdict == "TRUE"
+    assert result.verdict == "NOT ENOUGH DATA"  # its quote is from a page it did not read
 
 
 def test_other_calls_run_when_finish_in_the_same_reply_is_malformed(monkeypatch):
@@ -307,7 +313,8 @@ def test_other_calls_run_when_finish_in_the_same_reply_is_malformed(monkeypatch)
     result, fake_llm, fake_search = run(monkeypatch, replies)
     assert fake_search.queries == ["water"]
     assert [name for name, _ in fake_llm.tool_results(1)] == ["search", "finish"]
-    assert result.verdict == "TRUE"
+    assert result.proposed_verdict == "TRUE"
+    assert result.verdict == "NOT ENOUGH DATA"  # its quote is from a page it did not read
 
 
 # --- errors ---
@@ -506,6 +513,8 @@ def test_blocked_page_does_not_stop_the_check(monkeypatch):
     assert result.steps[1].error == blocked
     assert state.failed_pages == {WIKI_URL: blocked}
     assert state.page_texts == {WATER_URL: WATER_TEXT}
+    # The quote from the second page is found, so the verdict rules keep TRUE.
+    assert result.quotes[0].found_on_page is True
     assert result.verdict == "TRUE"
     assert result.error is None
 
@@ -533,7 +542,8 @@ def test_page_limit_with_many_calls_in_one_reply(monkeypatch):
     limit_step = result.steps[1 + MAX_PAGES]
     assert limit_step.argument == urls[MAX_PAGES]
     assert limit_step.error == f"page limit reached ({MAX_PAGES} of {MAX_PAGES})"
-    assert result.verdict == "TRUE"
+    assert result.proposed_verdict == "TRUE"
+    assert result.verdict == "NOT ENOUGH DATA"  # its quote is from a page it did not read
 
 
 def test_repeats_send_no_new_request(monkeypatch):
@@ -690,5 +700,69 @@ def test_real_quote_is_found_and_invented_quote_is_not(monkeypatch):
 
     assert [quote.found_on_page for quote in result.quotes] == [True, False]
     assert [quote.text for quote in result.quotes] == [quote["text"] for quote in quotes]
-    # The verdict does not change in E3; downgrading is E4.
+    # The found "supports" quote keeps TRUE; the invented one does not matter.
     assert result.verdict == "TRUE"
+
+
+# --- verdict rules in a full run ---
+
+FALSE_FINISH = {
+    "verdict": "FALSE",
+    "explanation": "The source gives 100 degrees, not 90.",
+    "quotes": [{"text": "Water boils at 100 degrees Celsius.", "url": WATER_URL, "stance": "contradicts"}],
+}
+
+
+def read_then_finish(finish_arguments: dict) -> list[LLMResponse]:
+    return [reply(search_call("water")), reply(read_call(WATER_URL)), reply(("finish", finish_arguments))]
+
+
+def run_read_then_finish(monkeypatch, finish_arguments: dict):
+    fake_search = FakeSearch([result_for(WATER_URL)])
+    fake_reader = FakeReader({WATER_URL: good_page(WATER_URL)})
+    result, _, _ = run(
+        monkeypatch, read_then_finish(finish_arguments), fake_search=fake_search, fake_reader=fake_reader
+    )
+    return result
+
+
+def test_true_with_a_found_supporting_quote_is_kept(monkeypatch):
+    result = run_read_then_finish(monkeypatch, VALID_FINISH)
+    assert result.quotes[0].found_on_page is True
+    assert result.proposed_verdict == "TRUE"
+    assert result.verdict == "TRUE"
+
+
+def test_false_with_a_found_contradicting_quote_is_kept(monkeypatch):
+    result = run_read_then_finish(monkeypatch, FALSE_FINISH)
+    assert result.quotes[0].found_on_page is True
+    assert result.proposed_verdict == "FALSE"
+    assert result.verdict == "FALSE"
+    assert result.explanation == FALSE_FINISH["explanation"]
+
+
+def test_true_with_an_invented_quote_is_downgraded(monkeypatch):
+    invented = [{"text": "Water always boils at 100 degrees.", "url": WATER_URL, "stance": "supports"}]
+    result = run_read_then_finish(monkeypatch, {**VALID_FINISH, "quotes": invented})
+    assert result.quotes[0].found_on_page is False
+    assert result.proposed_verdict == "TRUE"
+    assert result.verdict == "NOT ENOUGH DATA"
+    # The model's explanation is kept unchanged, even though it argues for TRUE.
+    assert result.explanation == VALID_FINISH["explanation"]
+    assert result.error is None
+    assert result.steps[-1].summary == "verdict TRUE, 1 quote"
+
+
+def test_false_with_only_a_found_supporting_quote_is_downgraded(monkeypatch):
+    wrong_stance = [{"text": "Water boils at 100 degrees Celsius.", "url": WATER_URL, "stance": "supports"}]
+    result = run_read_then_finish(monkeypatch, {**FALSE_FINISH, "quotes": wrong_stance})
+    assert result.quotes[0].found_on_page is True
+    assert result.proposed_verdict == "FALSE"
+    assert result.verdict == "NOT ENOUGH DATA"
+
+
+def test_not_enough_data_is_never_upgraded(monkeypatch):
+    result = run_read_then_finish(monkeypatch, {**VALID_FINISH, "verdict": "NOT ENOUGH DATA"})
+    assert result.quotes[0].found_on_page is True
+    assert result.proposed_verdict == "NOT ENOUGH DATA"
+    assert result.verdict == "NOT ENOUGH DATA"

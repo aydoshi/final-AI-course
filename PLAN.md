@@ -195,7 +195,7 @@ Stage A does not start until these are met.
 - [x] **E3. Quote check** (P0, M; depends on: A1)
   - Normalise spaces, quotation marks and letter case
   - Accept a quote only if it appears in the page text the agent read
-- [ ] **E4. Verdict rules** (P0, S; depends on: A5, E2, E3)
+- [x] **E4. Verdict rules** (P0, S; depends on: A5, E2, E3)
   - Apply the rules from section 2
 
 **Expected result:** every `TRUE` or `FALSE` verdict rests on quotes a user can find on the page.

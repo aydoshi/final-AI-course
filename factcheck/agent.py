@@ -24,6 +24,7 @@ from factcheck.reader import create_client as create_page_client
 from factcheck.schemas import CheckResult, Claim, FinishArgs, Step
 from factcheck.search import SearchError, SearchResult, SearchUsage, search
 from factcheck.search import create_client as create_search_client
+from factcheck.verdict import apply_verdict_rules
 
 SYSTEM_PROMPT = f"""You are a fact-checking agent. You check one factual claim in English against
 web sources and give a verdict.
@@ -440,10 +441,10 @@ def summarize_results(results: list[SearchResult]) -> str:
 def build_result(state: AgentState, finish: FinishArgs) -> CheckResult:
     # Each quote is checked only against the page text the model received from its URL.
     quotes = check_quotes(finish.quotes, state.page_texts)
-    # Provisional verdict: E4 applies the verdict rules here and may downgrade it.
+    # The model's verdict and explanation are kept as they are; only the verdict may be downgraded.
     return CheckResult(
         claim=state.claim,
-        verdict=finish.verdict,
+        verdict=apply_verdict_rules(finish.verdict, quotes),
         proposed_verdict=finish.verdict,
         explanation=finish.explanation,
         quotes=quotes,

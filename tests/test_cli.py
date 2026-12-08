@@ -55,7 +55,8 @@ def test_every_verdict_is_printed_with_all_sections(verdict):
     assert f"Claim: {CLAIM}" in text
     assert f"The agent's verdict: {verdict}" in text
     assert "Explanation:\nWikipedia gives 31 March 1889" in text
-    assert "Quotes the agent used as support (1):" in text
+    assert "Quotes the agent used (1):" in text
+    assert "as support" not in text
     assert f"Source links:\n  - {URL_A}" in text
     assert "Steps (3):" in text
     assert "proposed" not in text
@@ -103,7 +104,7 @@ def test_found_and_not_found_quotes():
 
 def test_no_quotes():
     text = format_result(make_result(verdict="NOT ENOUGH DATA", proposed_verdict="NOT ENOUGH DATA", quotes=[]))
-    assert "Quotes the agent used as support: none" in text
+    assert "Quotes the agent used: none" in text
     assert QUOTE_CHECK_NOTE in text
     assert "Source links: none" in text
 
@@ -124,6 +125,40 @@ def test_downgraded_verdict_shows_both():
     text = format_result(make_result(verdict="NOT ENOUGH DATA", proposed_verdict="TRUE"))
     assert "The agent's verdict: NOT ENOUGH DATA" in text
     assert "The model proposed TRUE; the verdict rules changed it to NOT ENOUGH DATA." in text
+
+
+def test_downgraded_true_says_why_and_labels_the_explanation():
+    text = format_result(make_result(verdict="NOT ENOUGH DATA", proposed_verdict="TRUE"))
+    assert (
+        "The agent's verdict: NOT ENOUGH DATA\n"
+        "The model proposed TRUE; the verdict rules changed it to NOT ENOUGH DATA.\n"
+        "Reason: no supporting quote was found on a page the agent read.\n"
+        "\n"
+        "The model's explanation of its proposed verdict (TRUE):\n"
+        "Wikipedia gives 31 March 1889"
+    ) in text
+    assert "\nExplanation:" not in text
+
+
+def test_downgraded_false_says_why_and_labels_the_explanation():
+    text = format_result(make_result(verdict="NOT ENOUGH DATA", proposed_verdict="FALSE"))
+    assert "Reason: no contradicting quote was found on a page the agent read." in text
+    assert "The model's explanation of its proposed verdict (FALSE):" in text
+    assert "supporting" not in text
+
+
+@pytest.mark.parametrize("verdict", ["TRUE", "FALSE", "NOT ENOUGH DATA"])
+def test_kept_verdict_has_no_reason_and_a_plain_explanation_title(verdict):
+    text = format_result(make_result(verdict=verdict, proposed_verdict=verdict))
+    assert "Reason:" not in text
+    assert "The model's explanation" not in text
+    assert "\nExplanation:\n" in text
+
+
+def test_downgraded_report_avoids_words_the_check_cannot_back():
+    text = format_result(make_result(verdict="NOT ENOUGH DATA", proposed_verdict="TRUE")).lower()
+    for word in ["verified", "proof", "proven", "confirmed"]:
+        assert word not in text
 
 
 def test_missing_proposed_verdict_is_not_shown():

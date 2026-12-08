@@ -18,6 +18,8 @@ QUOTE_CHECK_NOTE = (
     "not that the quote proves the verdict."
 )
 INTERRUPTED_MESSAGE = "Interrupted. The check was stopped."
+QUOTES_TITLE = "Quotes the agent used"
+DOWNGRADE_STANCE = {"TRUE": "supporting", "FALSE": "contradicting"}
 
 EXIT_VERDICT = 0
 EXIT_ERROR = 1
@@ -72,6 +74,15 @@ def format_steps(steps: list[Step], title: str) -> list[str]:
     return [f"{title} ({len(steps)}):"] + [format_step(step) for step in steps]
 
 
+def downgrade_reason(proposed: str) -> str:
+    """Why the verdict rules downgraded a proposed TRUE or FALSE."""
+    stance = DOWNGRADE_STANCE.get(proposed)
+    if stance is None:
+        # Not expected: the rules downgrade only TRUE and FALSE.
+        return "Reason: the verdict rules do not allow this verdict."
+    return f"Reason: no {stance} quote was found on a page the agent read."
+
+
 def format_result(result: CheckResult) -> str:
     """The whole printed report for one result. A pure function: no printing, no I/O."""
     lines = [f"Claim: {clean(result.claim)}", ""]
@@ -89,19 +100,25 @@ def format_result(result: CheckResult) -> str:
         return "\n".join(lines)
 
     lines.append(f"The agent's verdict: {result.verdict}")
+    explanation_title = "Explanation:"
     if result.proposed_verdict is not None and result.proposed_verdict != result.verdict:
         lines.append(
             f"The model proposed {result.proposed_verdict}; "
             f"the verdict rules changed it to {result.verdict}."
         )
-    lines += ["", "Explanation:", clean(result.explanation, keep_newlines=True) or "(none)", ""]
+        lines.append(downgrade_reason(result.proposed_verdict))
+        # The explanation may still say that the claim is true or false.
+        explanation_title = (
+            f"The model's explanation of its proposed verdict ({result.proposed_verdict}):"
+        )
+    lines += ["", explanation_title, clean(result.explanation, keep_newlines=True) or "(none)", ""]
 
     if result.quotes:
-        lines.append(f"Quotes the agent used as support ({len(result.quotes)}):")
+        lines.append(f"{QUOTES_TITLE} ({len(result.quotes)}):")
         for number, quote in enumerate(result.quotes, start=1):
             lines += format_quote(number, quote)
     else:
-        lines.append("Quotes the agent used as support: none")
+        lines.append(f"{QUOTES_TITLE}: none")
     lines += [QUOTE_CHECK_NOTE, ""]
 
     if result.links:
