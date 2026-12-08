@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from factcheck.schemas import CheckResult, Claim, Quote, Step
+from factcheck.schemas import CheckResult, Claim, FinishArgs, Quote, Step
 
 
 def make_quote(url: str = "https://example.com/a") -> Quote:
@@ -123,3 +123,32 @@ def test_json_round_trip():
     restored = CheckResult.model_validate_json(result.model_dump_json())
     assert restored == result
     assert restored.proposed_verdict == "TRUE"
+
+
+# --- finish arguments ---
+
+FINISH_QUOTE = {"text": "Water boils at 100 C.", "url": "https://example.com/a", "stance": "supports"}
+
+
+def test_valid_finish_arguments():
+    finish = FinishArgs.model_validate(
+        {"verdict": "NOT ENOUGH DATA", "explanation": "No source.", "quotes": [FINISH_QUOTE]}
+    )
+    assert finish.verdict == "NOT ENOUGH DATA"
+    assert finish.quotes[0].stance == "supports"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"verdict": "ERROR"},
+        {"explanation": ""},
+        {"quotes": [{**FINISH_QUOTE, "found_on_page": True}]},
+        {"quotes": [{**FINISH_QUOTE, "url": " "}]},
+        {"confidence": 0.9},
+    ],
+)
+def test_invalid_finish_arguments_are_rejected(changes):
+    arguments = {"verdict": "TRUE", "explanation": "Stated.", "quotes": [FINISH_QUOTE], **changes}
+    with pytest.raises(ValidationError):
+        FinishArgs.model_validate(arguments)

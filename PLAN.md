@@ -158,15 +158,15 @@ Stage A does not start until these are met.
 
 ### Stage A. Agent core
 
-- [ ] **A1. Data schemas** (P0, S; depends on: F4)
+- [x] **A1. Data schemas** (P0, S; depends on: F4)
   - Define the claim, quote, step and result structures
-- [ ] **A2. LLM client** (P0, M; depends on: A1)
+- [x] **A2. LLM client** (P0, M; depends on: A1)
   - Send messages and tool definitions, return a parsed response
   - Count requests and tokens
-- [ ] **A3. Search tool** (P0, S; depends on: A1)
+- [x] **A3. Search tool** (P0, S; depends on: A1)
   - Return title, URL and snippet for each result
   - Support a list of excluded domains
-- [ ] **A4. Agent loop** (P0, L; depends on: A2, A3)
+- [x] **A4. Agent loop** (P0, L; depends on: A2, A3)
   - Write the system prompt
   - Run the chosen tool, return its output to the model, repeat until `finish`
   - Stop at the call limit

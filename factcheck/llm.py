@@ -69,9 +69,13 @@ def user_message(text: str) -> types.Content:
     return types.Content(role="user", parts=[types.Part.from_text(text=text)])
 
 
-def tool_result_message(name: str, result: dict[str, Any]) -> types.Content:
-    part = types.Part.from_function_response(name=name, response=result)
-    return types.Content(role="user", parts=[part])
+def tool_results_message(results: list[tuple[str, dict[str, Any]]]) -> types.Content:
+    """One message with a response for every tool call of the model's last reply,
+    in the same order as the calls."""
+    parts = [
+        types.Part.from_function_response(name=name, response=result) for name, result in results
+    ]
+    return types.Content(role="user", parts=parts)
 
 
 def build_config(

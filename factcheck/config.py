@@ -11,3 +11,7 @@ SEARCH_DEPTH = "basic"
 # Results per search and seconds per Tavily request (DECISIONS.md, entry 34).
 SEARCH_MAX_RESULTS = 5
 SEARCH_TIMEOUT_SECONDS = 20
+
+# Agent limits per claim (PLAN.md, section 2). Retries do not count as calls.
+MAX_LLM_CALLS = 6  # the last call is reserved for finish
+MAX_SEARCHES = 3

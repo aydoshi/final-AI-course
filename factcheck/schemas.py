@@ -26,6 +26,23 @@ class Quote(StrictModel):
     found_on_page: bool = False
 
 
+class FinishQuote(StrictModel):
+    """A quote as the LLM gives it in finish. It has no found_on_page field,
+    so the model cannot mark its own quote as found."""
+
+    text: NonEmptyStr
+    url: NonEmptyStr
+    stance: Literal["supports", "contradicts"]
+
+
+class FinishArgs(StrictModel):
+    """Arguments of the finish tool. ERROR is not a verdict the model may give."""
+
+    verdict: Literal["TRUE", "FALSE", "NOT ENOUGH DATA"]
+    explanation: NonEmptyStr
+    quotes: list[FinishQuote]
+
+
 class Step(StrictModel):
     number: int = Field(ge=1)
     action: Literal["search", "read_page", "finish"]

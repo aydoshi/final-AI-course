@@ -250,3 +250,37 @@ Reasons come from those files, the proposal, the course requirements or our plan
   - The same query was not run without exclude_domains, so there is no control result. Our own filter in search.py stays as the safety net.
   - `include_usage` reports credits, so `SearchUsage.credits` shows real quota use.
   - 1 of the 1 000 monthly credits was used.
+
+### 36. A valid finish wins over other calls in the same reply
+
+- **Decision:** If one model reply contains a valid `finish` call and other tool calls, the check ends with that `finish`. The other calls are not run. Each skipped `search` or `finish` call is recorded as a Step with the error "not run: finish was called in the same reply". If several `finish` calls are valid, the first one is used. If the `finish` call is invalid, every call in the reply runs as usual.
+- **Reason:** The model never sees the results of calls made after the check ends, so running them would only use quota, such as a Tavily credit for a search. Recording them as Steps shows what the model asked for. Agreed while planning A4.
+- **Consequences:**
+  - A search in the same reply as a valid `finish` costs nothing and adds no evidence.
+  - An unknown tool is not recorded as a Step, because `Step.action` allows only our tools. The model gets an error message in its history instead.
+  - Covered by tests in `tests/test_agent.py`.
+
+### 37. A failed search in the middle of a check gives ERROR
+
+- **Decision:** If a search fails with `SearchError` at any point in a check, the check stops and returns `ERROR` with the reason. The failed search is recorded as a Step with its error, and earlier steps are kept. The model is not told about the failure and is not asked to continue.
+- **Reason:** If the model continued without the missing results, it would often answer `NOT ENOUGH DATA` because of a technical failure. `AGENTS.md` says a technical failure is `ERROR`, not `NOT ENOUGH DATA`. Agreed while planning A4.
+- **Consequences:**
+  - In A4 there are no retries, so one temporary network or rate-limit error ends the check. Retries are added in R1, in the single place where the agent calls `search`.
+  - An empty search query is not a technical failure. It is not sent to Tavily, does not count toward the search limit, and the model gets an error message.
+  - `LLMError` is handled the same way: the check returns `ERROR`.
+
+### 38. No bias toward NOT ENOUGH DATA in the prompt
+
+- **Decision:** The A4 system prompt does not contain the line "When in doubt, choose NOT ENOUGH DATA". The coding agent proposed it while planning A4, and we removed it.
+- **Reason:** The line pushes the model toward one verdict, and it could disagree with the labelling rules written in V1. Prompt wording is tuned in V7, using only the 10 development claims.
+- **Consequences:**
+  - The prompt defines the three verdicts and gives no default for unclear cases.
+  - If R3 or V7 shows that the model gives `TRUE` or `FALSE` too often on weak evidence, a change of this kind may be tried in V7 and recorded here.
+
+### 39. Multi-step history works when the model's message is passed back unchanged
+
+- **Decision:** Keep passing `LLMResponse.model_content` back to Gemini unchanged in the agent history.
+- **Reason:** On 2026-12-08, the A4 real check ran 2 claims with Gemini 3.5 Flash-Lite. 3 of its 5 requests carried a history with earlier model messages and function responses (claim 1: request 2; claim 2: requests 2 and 3). All were accepted, with no 400 error. Both checks ended with a valid `finish`.
+- **Consequences:**
+  - This answers the open question in entry 33 only in part. The history works as we build it. No request was sent without the model's original parts, and we did not check whether those parts held thought signatures. So whether signatures are *required* is still not proven, and we do not need to know, because we keep the parts anyway.
+  - The check used 5 Gemini requests and 3 Tavily credits.

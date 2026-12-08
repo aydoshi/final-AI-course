@@ -168,10 +168,14 @@ def test_force_tool_sets_mode_any_with_one_name():
     assert calling.allowed_function_names == ["finish"]
 
 
-def test_tool_result_message():
-    message = llm.tool_result_message("search", {"results": []})
-    assert message.parts[0].function_response.name == "search"
+def test_tool_results_message_keeps_every_result_in_order():
+    message = llm.tool_results_message(
+        [("search", {"results": []}), ("finish", {"error": "invalid"})]
+    )
+    assert message.role == "user"
+    assert [part.function_response.name for part in message.parts] == ["search", "finish"]
     assert message.parts[0].function_response.response == {"results": []}
+    assert message.parts[1].function_response.response == {"error": "invalid"}
 
 
 # --- errors ---
