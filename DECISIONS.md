@@ -194,3 +194,8 @@ Reasons come from those files, the proposal, the course requirements or our plan
   - `exclude_domains` on the free Tavily plan is not yet verified. If it does not work, domains are filtered in our code.
   - Limits can change, so they are checked again before F4 and before the final run.
 
+### 29. python-dotenv for loading .env
+
+- **Decision:** Add python-dotenv to the project. It loads the `.env` file into environment variables when the program starts. The code still reads keys through `os.environ`.
+- **Reason:** Keys must come from environment variables, not from code. Without python-dotenv, every new terminal or IDE session would need the keys set by hand.
+- **Consequences:** This changes the stack in `PLAN.md`. The library is pinned in `requirements.txt`. `load_dotenv()` is called only in the task that reads keys, not in F2.
