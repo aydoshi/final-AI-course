@@ -50,6 +50,7 @@ The CLI, UI and evaluation all call the same `run_agent` function, so we measure
 | Tests | pytest, with no network calls |
 | Cache | JSON files |
 | Coding agent | Claude Code on the Claude Pro subscription |
+| Local config | python-dotenv, loads `.env` at startup (see DECISIONS.md, entry 29) |
 
 ### Verdict rules
 
