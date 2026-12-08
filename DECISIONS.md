@@ -1,0 +1,180 @@
+# Decisions
+
+Important decisions made in `PLAN.md` and `AGENTS.md` before any code was written.
+
+Reasons come from those files, the proposal, the course requirements or our planning discussion. Where no reason was stated, the entry says **Not recorded**.
+
+## Scope and priorities
+
+### 1. Required work first, with a fixed cut order
+
+- **Decision:** All P0 tasks are completed before optional ones. If we fall behind, P1 and P2 tasks are cut in the order in `PLAN.md`, section 7.
+- **Reason:** We have 4 to 6 working days. The reason for this limit is not recorded.
+- **Consequences:** P0 tasks are never cut and never depend on optional tasks.
+
+### 2. Evaluation is required
+
+- **Decision:** Evaluation moves from a stretch goal in the proposal to a required part of the project.
+- **Reason:** The course requires a measured AI feature.
+- **Consequences:** The core test set, the baseline without search, the final run and the analysis are all P0.
+
+### 3. Zero budget
+
+- **Decision:** We use only free tiers and keep billing off in every account.
+- **Reason:** Cost is a major constraint for our team.
+- **Consequences:** Free quotas are assumptions until task F3. Coding does not start before F3 and F4 are done.
+
+### 4. CLI required, Streamlit planned
+
+- **Decision:** The CLI is P0. A simple Streamlit page is P1 and is the last thing we would cut.
+- **Reason:** The first plan was inconsistent: the goal required a web interface, but its tasks were P1. We wanted to keep Streamlit without extra complexity.
+- **Consequences:** The release does not depend on the web interface. The page only displays what `run_agent` returns.
+
+### 5. What is out of scope
+
+- **Decision:** English claims only. No opinions, predictions, paywalled pages, accounts, databases, multi-agent design, source-reliability scoring or public deployment.
+- **Reason:** Unnecessary complexity is avoided. Public deployment is not required by the course, and bypassing site protection is not allowed. The reason for English only is not recorded.
+- **Consequences:** Source-reliability scoring, a possible stretch goal in the proposal, is dropped.
+
+## Architecture
+
+### 6. Own agent loop, no framework
+
+- **Decision:** We write the agent loop ourselves.
+- **Reason:** We must be able to explain every line.
+- **Consequences:** The call limit, tool handling and errors are our own code and need tests.
+
+### 7. One core for the CLI, page and evaluation
+
+- **Decision:** All three call the same `run_agent` function.
+- **Reason:** We measure the same agent that we demonstrate.
+- **Consequences:** Agent logic is not allowed in the CLI, page or evaluation code.
+
+### 8. Quotes are checked by code
+
+- **Decision:** Quote extraction is not a separate tool, as it was in the proposal. The model gives quotes in `finish`, and code checks that they appear in the page text it read.
+- **Reason:** It is simpler and catches invented quotes.
+- **Consequences:** The check proves only that a quote is on the page, not that it supports the verdict. This must be stated in the README and the results report, and we check up to 20 cited links by hand.
+
+### 9. Code can only downgrade a verdict
+
+- **Decision:** The model proposes a verdict. Code may change `TRUE` or `FALSE` to `NOT ENOUGH DATA`, never the reverse.
+- **Reason:** A `TRUE` or `FALSE` verdict needs at least one quote found on the page. The reason for never allowing the reverse is not recorded.
+- **Consequences:** If no suitable quote is found, a correct `TRUE` or `FALSE` answer is also downgraded.
+
+### 10. Technical failures are a separate result
+
+- **Decision:** A technical failure gives `ERROR`, which is not a verdict.
+- **Reason:** Otherwise a failed search and an unverifiable claim would both give `NOT ENOUGH DATA`.
+- **Consequences:** In evaluation, a quota stop pauses the run. Any other `ERROR` is retried once and then counts as a wrong answer.
+
+### 11. Agent limits
+
+- **Decision:** Starting values are 6 LLM calls and 3 searches per claim, 8,000 characters per page and 15 seconds per page request.
+- **Reason:** The proposal set no limits on the agent. The reason for these exact values is not recorded.
+- **Consequences:** The values may change until the evaluation freeze.
+
+### 12. Web pages are untrusted
+
+- **Decision:** Page text is treated as data, and the agent opens only URLs returned by search.
+- **Reason:** A page may contain instructions aimed at the agent.
+- **Consequences:** The page reader refuses other URLs, and a test must cover this.
+
+## Tools
+
+### 13. Gemini instead of the Claude API
+
+- **Decision:** The product uses Gemini 3.5 Flash-Lite on the free tier, not the Claude API from the proposal.
+- **Reason:** Budget. During planning, reported free quotas were much higher for Flash-Lite than for the regular Flash model.
+- **Consequences:** The choice is provisional until F3 and F4. Weak reasoning by the free model is a known risk.
+
+### 14. Tavily for search
+
+- **Decision:** We keep Tavily, as in the proposal.
+- **Reason:** It has a free tier that needs no card.
+- **Consequences:** The choice is provisional until F3.
+
+### 15. Supporting libraries
+
+- **Decision:** Python, `httpx`, `trafilatura`, Pydantic, Streamlit, pytest and JSON files for the cache.
+- **Reason:**
+  - Python: we used it in course labs
+  - `trafilatura`: separates article text from menus and ads
+  - Pydantic: checks the format of model responses
+  - Streamlit: takes less time than FastAPI with React
+  - JSON files: a database is not needed
+  - `httpx` and pytest: not recorded
+- **Consequences:** Adding any other dependency needs our approval.
+
+### 16. OpenCode as the coding agent
+
+- **Decision:** We plan to write the code with OpenCode and a free model.
+- **Reason:** The course requires an agentic coding tool, and free tools are our priority.
+- **Consequences:** The free model is checked in F3. Any switch of tool is recorded here.
+
+## Evaluation
+
+### 17. Test set of 51 claims, at least 30
+
+- **Decision:** 30 claims (10 per verdict) are P0. Extending the set to 51 (17 per verdict) is P1.
+- **Reason:** The proposal promises 50+ claims, but the final run must stay possible if optional work is cut.
+- **Consequences:** With 30 claims, the margin for overall accuracy grows from about ±11 to ±14 points, and we cannot rank the verdicts by accuracy. A reduction is decided before the freeze and recorded here.
+
+### 18. Two baselines, one required
+
+- **Decision:** The baseline without search is P0. A baseline with one search is P1.
+- **Reason:** The first is promised in the proposal. The second shows whether the agent loop helps beyond a single search.
+- **Consequences:** If the second is cut, we cannot make that second comparison.
+
+### 19. People label the test set
+
+- **Decision:** Both team members label every test claim independently. The coding agent does not create, label or change test claims.
+- **Reason:** Independent labelling is promised in the proposal. If the agent made the test set, it would be writing its own exam.
+- **Consequences:** Claims we disagree on are replaced, and we report how many there were.
+
+### 20. Fact-checking sites are excluded in evaluation
+
+- **Decision:** Search during evaluation skips fact-checking sites.
+- **Reason:** Otherwise the agent could copy a published verdict.
+- **Consequences:** Evaluation search differs from normal use, so evaluation has its own cache.
+
+### 21. Freeze before the final run
+
+- **Decision:** The agent code, prompt, limits and test set are fixed before the final run. Prompt tuning uses only the 10 development claims.
+- **Reason:** In the first plan, the final run depended on optional tasks. The freeze removes that dependency and stops tuning on test results.
+- **Consequences:** If an agent bug is fixed after the freeze, the whole run is repeated and this is reported.
+
+## Working process
+
+### 22. Approval for each task
+
+- **Decision:** The coding agent needs our approval before each task in `PLAN.md`, but not for each file. Actions listed under "Ask first" in `AGENTS.md` need approval unless we agreed to them in the task description.
+- **Reason:** It helps us understand the code before the defense. For real API calls, quotas are small. The reason for approving tasks instead of files is not recorded.
+- **Consequences:** Work is slower than with a fully independent agent.
+
+### 23. Shared work without fixed roles
+
+- **Decision:** Both team members can work on any task and make their own commits. No task is permanently assigned to a person. If another member is already working on the same files, we agree first. Before starting work, the local branch is synchronised with the latest changes.
+- **Reason:** Both members should be able to contribute based on availability, interest and ability. Coordination avoids Git conflicts.
+- **Consequences:** Commits are made when work is finished, never only for appearance. The course requires commits from every member. No mandatory approval procedure is added for each task.
+
+### 24. Comments only where they help
+
+- **Decision:** Short comments and docstrings are allowed for non-obvious logic. Obvious code is not commented.
+- **Reason:** They should help readers understand logic that is not obvious.
+- **Consequences:** Clear names carry most of the explanation.
+
+### 25. We write the reflection ourselves
+
+- **Decision:** The coding agent does not write `REFLECTION.md`. It may check language and facts.
+- **Reason:** The file describes our own experience.
+- **Consequences:** We need our own notes and logs from the work.
+
+## Planning errors
+
+### 26. The final run depended on tasks that could be cut
+
+- **Error:** In the first plan, the final evaluation run depended on tasks that the same plan allowed us to cut. We noticed the contradiction when checking the dependencies.
+- **Decision:** The required final run must not depend on P1 or P2 tasks.
+- **Reason:** Otherwise, cutting an optional task would block required work.
+- **Consequences:** The plan was corrected. The final run can be done even if every optional task is cut.
