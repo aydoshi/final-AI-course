@@ -172,7 +172,7 @@ Stage A does not start until these are met.
   - Run the chosen tool, return its output to the model, repeat until `finish`
   - Stop at the call limit
   - Record every step
-- [ ] **A5. CLI** (P0, S; depends on: A4)
+- [x] **A5. CLI** (P0, S; depends on: A4)
   - Print the steps, verdict, quotes, links and explanation
 
 **Expected result:** a claim typed in the terminal gives a provisional verdict with links. Quotes are added in stage E.

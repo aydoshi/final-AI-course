@@ -129,6 +129,27 @@ def test_word_and_number_boundaries(quote, page, expected):
     assert is_quote_on_page(quote, page) is expected
 
 
+@pytest.mark.parametrize(
+    "quote, page, expected",
+    [
+        # A dash after the number with no digit after it is ordinary punctuation.
+        ("the tower was built in 1889", "the tower was built in 1889—two years later", True),
+        ("the tower was built in 1889", "the tower was built in 1889 — two years later", True),
+        ("the tower was built in 1889", "the tower was built in 1889-two years later", True),
+        # A digit after the dash means a range: the quote ends inside it.
+        ("the tower was built in 1887", "the tower was built in 1887-1889", False),
+        ("the tower was built in 1887", "the tower was built in 1887–1889", False),
+        ("the tower was built in 1887", "the tower was built in 1887—1889", False),
+        # At the start any dash before the number rejects the match.
+        ("1889 the tower opened", "From 1887–1889 the tower opened", False),
+        ("1889 the tower opened", "From 1887—1889 the tower opened", False),
+        ("5 degrees at night", "It was -5 degrees at night", False),
+    ],
+)
+def test_dash_next_to_a_number(quote, page, expected):
+    assert is_quote_on_page(quote, page) is expected
+
+
 def test_bad_first_occurrence_does_not_hide_a_good_later_one():
     page = "In total 610 000 malaria deaths were counted. Later, 10 000 malaria deaths were added."
     assert is_quote_on_page("10 000 malaria deaths", page)
