@@ -14,7 +14,7 @@ The project is complete when:
 ### Constraints
 
 - **Time:** 4 to 6 working days of development, so the scope is fixed and the cut order is agreed in advance (section 7).
-- **Budget:** $0. Billing stays off in every account. Free quotas are assumptions until we check them in F3.
+- **Budget:** one paid item only: the Claude Pro subscription, which includes Claude Code. No API billing in any account. Free quotas are assumptions until we check them in F3.
 - **Understanding:** we can explain every line. No agent framework.
 
 ### Out of scope
@@ -42,14 +42,14 @@ The CLI, UI and evaluation all call the same `run_agent` function, so we measure
 | Part | Choice |
 |---|---|
 | Language | Python |
-| LLM | Gemini 3.5 Flash-Lite, free tier (to be confirmed in F3 and F4) |
-| Search | Tavily, free tier (to be confirmed in F3) |
+| LLM | Gemini 3.5 Flash-Lite, free tier (confirmed in F3, see DECISIONS.md entry 28; F4 pending) |
+| Search | Tavily, free tier (confirmed in F3, see DECISIONS.md entry 28) |
 | Page reading | `httpx` and `trafilatura` |
 | Data validation | Pydantic |
 | Web interface | Streamlit |
 | Tests | pytest, with no network calls |
 | Cache | JSON files |
-| Coding agent | OpenCode with a free model (to be confirmed in F3) |
+| Coding agent | Claude Code on the Claude Pro subscription |
 
 ### Verdict rules
 
@@ -77,7 +77,7 @@ Each change is also recorded in `DECISIONS.md`.
 | Proposal | Now | Reason |
 |---|---|---|
 | Full evaluation is a stretch goal | Evaluation is required | The course requires a measured AI feature |
-| Claude API, $20–50 | Gemini free tier, $0 | Budget |
+| Claude API, $20–50 | Gemini free tier, no API billing | Budget |
 | Quote extraction is a separate tool | Quotes are part of `finish`, then checked by code | Simpler, and catches invented quotes |
 | One baseline | A second baseline is planned (P1) | Shows whether the agent loop helps beyond a single search |
 
@@ -141,7 +141,7 @@ Dotted arrows are optional. Collecting claims (V1) can start right after F1. The
 | Tavily | Price of a basic search | 1 credit | Recalculate the budget |
 | Tavily | Excluding domains works on the free plan | Yes | Filter the results in our code |
 | Tavily | Behaviour at the limit | Requests stop, nothing is charged | Do not use it |
-| OpenCode | The free model is available and can edit files | Yes | Choose another free model |
+| Claude Code | Works on the Pro subscription, with no API key set in the environment | Yes | Log in again with the subscription, unset the API key |
 
 The Gemini numbers come from the full final run: up to 408 requests (stage V) plus retries. The Tavily number is about 200 searches for the final run and 200 for development and the demo.
 

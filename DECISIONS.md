@@ -18,10 +18,10 @@ Reasons come from those files, the proposal, the course requirements or our plan
 - **Reason:** The course requires a measured AI feature.
 - **Consequences:** The core test set, the baseline without search, the final run and the analysis are all P0.
 
-### 3. Zero budget
+### 3. Budget: one paid item
 
-- **Decision:** We use only free tiers and keep billing off in every account.
-- **Reason:** Cost is a major constraint for our team.
+- **Decision:** The only paid expense is the Claude Pro subscription that includes Claude Code. The product and the evaluation use free tiers. No API billing or other purchases without approval.
+- **Reason:** Cost is a major constraint. Pro was bought on purpose for Claude Code, as an approved project expense.
 - **Consequences:** Free quotas are assumptions until task F3. Coding does not start before F3 and F4 are done.
 
 ### 4. CLI required, Streamlit planned
@@ -85,7 +85,7 @@ Reasons come from those files, the proposal, the course requirements or our plan
 ### 13. Gemini instead of the Claude API
 
 - **Decision:** The product uses Gemini 3.5 Flash-Lite on the free tier, not the Claude API from the proposal.
-- **Reason:** Budget. During planning, reported free quotas were much higher for Flash-Lite than for the regular Flash model.
+- **Reason:** Budget. Flash-Lite is the free-tier model we plan to check in F3.
 - **Consequences:** The choice is provisional until F3 and F4. Weak reasoning by the free model is a known risk.
 
 ### 14. Tavily for search
@@ -106,13 +106,11 @@ Reasons come from those files, the proposal, the course requirements or our plan
   - `httpx` and pytest: not recorded
 - **Consequences:** Adding any other dependency needs our approval.
 
-### 16. OpenCode as the coding agent
+### 16. Claude Code as the coding agent
 
-- **Decision:** We plan to write the code with OpenCode and a free model.
-- **Reason:** The course requires an agentic coding tool, and free tools are our priority.
-- **Consequences:** The free model is checked in F3. Any switch of tool is recorded here.
-
-## Evaluation
+- **Decision:** Claude Code is the main coding agent. It runs on the Claude Pro subscription. OpenCode with a free model is no longer the plan.
+- **Reason:** We already have access to Claude Code through the Pro subscription. The original plan named OpenCode only as the free option.
+- **Consequences:** The switch is recorded here as the course requires. Claude Code uses the subscription, not an API key. Each member has their own Pro subscription, so usage limits are per person. Session exports go to `agent-logs/`.
 
 ### 17. Test set of 51 claims, at least 30
 
@@ -178,3 +176,21 @@ Reasons come from those files, the proposal, the course requirements or our plan
 - **Decision:** The required final run must not depend on P1 or P2 tasks.
 - **Reason:** Otherwise, cutting an optional task would block required work.
 - **Consequences:** The plan was corrected. The final run can be done even if every optional task is cut.
+
+### 27. One paid item only
+
+- **Decision:** The Claude Pro subscription is the only paid item. No API billing and no other purchases.
+- **Reason:** The team decided this. Free tiers cover the product and the evaluation.
+- **Consequences:** The product uses Gemini on the free tier. Using Claude inside the product would need a separate paid API, which we do not plan.
+
+### 28. Free-tier limits checked in F3
+
+- **Decision:** Gemini 3.5 Flash-Lite on the free tier and Tavily on the free Researcher plan meet the thresholds in `PLAN.md`. Billing is off for Gemini, and pay-as-you-go is off for Tavily.
+- **Reason:** Limits were read from the Google AI Studio rate-limit page (project "Default Gemini Project") and the Tavily dashboard on 2026-12-08.
+  - Gemini: 15 RPM, 250 000 TPM, 500 RPD, reset at midnight Pacific time
+  - Tavily: 1 000 credits per month, 0 used, basic search costs 1 credit, no card required
+- **Consequences:**
+  - The Gemini daily limit leaves a margin of 50 requests above the 450 threshold. The final run of up to 408 requests plus retries must be planned around it.
+  - `exclude_domains` on the free Tavily plan is not yet verified. If it does not work, domains are filtered in our code.
+  - Limits can change, so they are checked again before F4 and before the final run.
+

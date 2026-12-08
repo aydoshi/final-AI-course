@@ -36,7 +36,7 @@ Approving a task does not cover the actions below, unless you named them in its 
 ## Never
 
 - Read, print or commit `.env` or any key
-- Enable billing or use a paid service
+- Use paid services other than the Claude Pro subscription. Prefer free options
 - Bypass a paywall, CAPTCHA or other site protection
 - Rewrite git history or change commit dates
 - Invent results, quotes, labels, logs or sources
