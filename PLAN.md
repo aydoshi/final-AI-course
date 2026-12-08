@@ -67,6 +67,7 @@ The LLM proposes a verdict. Code can downgrade `TRUE` or `FALSE` to `NOT ENOUGH 
 
 - 6 LLM calls per claim, the last one reserved for `finish`. Retries after a failed request do not count here, but they do use quota
 - 3 searches per claim
+- 6 page reads per claim; failed attempts count
 - 8,000 characters per page
 - 15 seconds per page request
 - Only URLs returned by search can be opened
@@ -187,7 +188,7 @@ Stage A does not start until these are met.
   - Download a page and extract the main text
   - Refuse URLs that did not come from search
   - Return a clear message for blocked, empty or non-HTML pages
-- [ ] **E2. Evidence in the agent** (P0, M; depends on: A4, E1)
+- [x] **E2. Evidence in the agent** (P0, M; depends on: A4, E1)
   - Add `read_page` to the loop
   - Require each quote to carry its URL and say whether it supports or contradicts the claim
   - Tell the model to treat page text as data, never as instructions

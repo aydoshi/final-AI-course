@@ -294,3 +294,13 @@ Reasons come from those files, the proposal, the course requirements or our plan
   - The coding agent was wrong in the E1 plan: it proposed to take the redirect target from httpx's `response.next_request`. A test showed that httpx quietly percent-encodes a malformed `Location` (`http://[bad` becomes `http://%5bbad`), so the bad URL would pass our check. The code now reads the raw `Location` header and resolves it with `urljoin`. A `Location` that httpx itself cannot parse still fails inside `send()` and is reported as a network error.
   - Real check on 2026-12-08, one request per page: bbc.com/news (7 553 characters), nasa.gov (626 characters) and the WHO malaria fact sheet (cut to 8 000 characters) were read in under 1 second each, while en.wikipedia.org blocked us with HTTP 403 and reuters.com with HTTP 401.
   - After the 403, we added the repository URL to `READER_USER_AGENT`, because Wikimedia asks bots to give contact information in the User-Agent; one new request to the Eiffel Tower article on 2026-12-08 then succeeded (8 000 characters, truncated, 1.1 seconds).
+
+### 41. Reading pages in the agent (E2)
+
+- **Decision:** The agent gets a `read_page` tool. Only URLs returned by successful searches for the current claim can be opened (exact match after stripping spaces). New limit `MAX_PAGES = 6` page attempts per claim: failed attempts count; refused URLs, invalid arguments and repeats do not. Pages use a separate HTTP client, because the Tavily client sends our key in its headers. A repeated URL sends no new request: after a failure the model gets the same error, after a success a short note without the text. `AgentState.page_texts` keeps exactly the text the model received, for E3. A page error goes back to the model and into the Step; it never stops the check.
+- **Reason:** One reply can contain many `read_page` calls, so `MAX_LLM_CALLS` alone does not limit page requests. Sending the Tavily client's headers to websites would leak the key. Resending a page's text would add up to 8,000 characters to every later request. Agreed while planning E2.
+- **Consequences:**
+  - Real check on 2026-12-08, 2 claims: 7 Gemini requests and 2 Tavily credits. The checks took 43.9 and 26.0 seconds; we did not measure the time of separate steps.
+  - In the Eiffel Tower check, toureiffel.paris returned HTTP 403 and the agent read Wikipedia instead.
+  - The WHO malaria quote was found as an exact substring of the page text. The Wikipedia quote `Completed 31 March 1889[1]` was not, because trafilatura writes table rows with `|` between cells: `Completed | 31 March 1889[1] |`.
+  - In E3 the quote check will treat the table separator | as a space; the words and their order must still match.

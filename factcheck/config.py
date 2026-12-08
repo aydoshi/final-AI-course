@@ -15,6 +15,7 @@ SEARCH_TIMEOUT_SECONDS = 20
 # Agent limits per claim (PLAN.md, section 2). Retries do not count as calls.
 MAX_LLM_CALLS = 6  # the last call is reserved for finish
 MAX_SEARCHES = 3
+MAX_PAGES = 6  # read_page attempts; failed attempts count, refusals and repeats do not
 
 # Page reader limits (PLAN.md, section 2; E1).
 PAGE_MAX_CHARS = 8000  # characters of page text the model sees
