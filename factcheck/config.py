@@ -15,3 +15,11 @@ SEARCH_TIMEOUT_SECONDS = 20
 # Agent limits per claim (PLAN.md, section 2). Retries do not count as calls.
 MAX_LLM_CALLS = 6  # the last call is reserved for finish
 MAX_SEARCHES = 3
+
+# Page reader limits (PLAN.md, section 2; E1).
+PAGE_MAX_CHARS = 8000  # characters of page text the model sees
+PAGE_TIMEOUT_SECONDS = 15  # target time per page, see reader.py for why it is not a hard limit
+PAGE_MAX_BYTES = 2_000_000  # decompressed download size
+PAGE_MAX_REDIRECTS = 5
+# An honest User-Agent with contact information (Wikimedia asks bots for it). Not a browser.
+READER_USER_AGENT = "FactCheck/0.1 (https://github.com/aydoshi/final-AI-course; student fact-checking project)"

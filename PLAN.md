@@ -183,7 +183,7 @@ Stage A does not start until these are met.
 
 ### Stage E. Evidence and verification
 
-- [ ] **E1. Page reader** (P0, M; depends on: A1)
+- [x] **E1. Page reader** (P0, M; depends on: A1)
   - Download a page and extract the main text
   - Refuse URLs that did not come from search
   - Return a clear message for blocked, empty or non-HTML pages
