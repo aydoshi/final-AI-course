@@ -231,3 +231,22 @@ Reasons come from those files, the proposal, the course requirements or our plan
 
 - **What happened:** While planning A2, the coding agent said that Gemini 3 models require thought signatures to be sent back in function-calling history. We asked for the documentation page. The pages on aistudio.google.com (thought-signatures, thinking#signatures, function-calling) did not state (the function-calling page was only partly read word for word) this requirement for `generateContent`.
 - **Change:** `LLMResponse.model_content` is kept, because appending the model's message unchanged keeps any signatures in its parts. Whether they are required is checked in A4 with a real multi-step history.
+
+### 34. Result count and timeout for Tavily searches
+
+- **Decision:** One Tavily search returns at most 5 results (`SEARCH_MAX_RESULTS` in `config.py`), and one request may take at most 20 seconds (`SEARCH_TIMEOUT_SECONDS`). These are new limits, not listed in `PLAN.md`.
+- **Reason:** Both values were approved while planning A3. The Tavily Search API reference (docs.tavily.com/documentation/api-reference/endpoint/search) gives `max_results` a default of 10 and a range of 0 to 20. A basic search costs 1 credit whatever the number of results, so 5 results cost the same as 10 but put fewer snippets into the model's prompt. Without a timeout, a request with no answer could block a check, as with Gemini (entry 32). The timeout is passed to `httpx.Client` in seconds.
+- **Consequences:**
+  - A request that runs longer fails with `SearchError` marked as retryable. Retries are added in R1.
+  - With 3 searches per claim, the agent sees at most 15 results per claim.
+  - If R3 shows that useful sources are often below the top 5, or that searches time out on normal claims, the values are reviewed and the change recorded here.
+
+### 35. exclude_domains works on the free Tavily plan
+
+- **Decision:** Keep passing `exclude_domains` to Tavily, and keep our own domain filter in `search.py` as a safety net.
+- **Reason:** On 2026-12-08, one real search (1 credit) for "Eiffel Tower height" with `exclude_domains: ["wikipedia.org"]` returned 5 results from eiffeltowertravel.com (2), travelpander.com, globaldatabase.ecpat.org and www.youtube.com. The raw response, before our filter, contained no wikipedia.org result. The response reported `usage: {"credits": 1}`.
+- **Consequences:**
+  - This answers the open question in entry 28. The evidence is one query, so the parameter probably works, but this is not proven for every domain.
+  - The same query was not run without exclude_domains, so there is no control result. Our own filter in search.py stays as the safety net.
+  - `include_usage` reports credits, so `SearchUsage.credits` shows real quota use.
+  - 1 of the 1 000 monthly credits was used.
