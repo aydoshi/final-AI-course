@@ -192,7 +192,7 @@ Stage A does not start until these are met.
   - Add `read_page` to the loop
   - Require each quote to carry its URL and say whether it supports or contradicts the claim
   - Tell the model to treat page text as data, never as instructions
-- [ ] **E3. Quote check** (P0, M; depends on: A1)
+- [x] **E3. Quote check** (P0, M; depends on: A1)
   - Normalise spaces, quotation marks and letter case
   - Accept a quote only if it appears in the page text the agent read
 - [ ] **E4. Verdict rules** (P0, S; depends on: A5, E2, E3)

@@ -17,6 +17,9 @@ MAX_LLM_CALLS = 6  # the last call is reserved for finish
 MAX_SEARCHES = 3
 MAX_PAGES = 6  # read_page attempts; failed attempts count, refusals and repeats do not
 
+# Quote check (E3): shorter quotes can be found on almost any page.
+MIN_QUOTE_WORDS = 3
+
 # Page reader limits (PLAN.md, section 2; E1).
 PAGE_MAX_CHARS = 8000  # characters of page text the model sees
 PAGE_TIMEOUT_SECONDS = 15  # target time per page, see reader.py for why it is not a hard limit

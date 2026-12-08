@@ -180,7 +180,7 @@ def test_finish_ends_the_check_early(monkeypatch):
     assert result.error is None
 
 
-def test_quotes_are_never_marked_as_found_in_a4(monkeypatch):
+def test_quote_from_an_unread_page_is_not_found(monkeypatch):
     result, _, _ = run(monkeypatch, [reply(finish_call())])
     assert len(result.quotes) == 1
     assert result.quotes[0].url == "https://example.com/water"
@@ -673,3 +673,22 @@ def test_page_client_is_closed_after_an_llm_error(monkeypatch):
     result = agent.run_agent(CLAIM, llm_client=object(), search_client=object())
     assert result.verdict == "ERROR"
     assert created.closed
+
+
+# --- quote check in the result ---
+
+
+def test_real_quote_is_found_and_invented_quote_is_not(monkeypatch):
+    fake_search = FakeSearch([result_for(WATER_URL)])
+    fake_reader = FakeReader({WATER_URL: good_page(WATER_URL)})
+    quotes = [
+        {"text": "Water boils at 100 degrees Celsius.", "url": WATER_URL, "stance": "supports"},
+        {"text": "Water boils at 90 degrees Celsius.", "url": WATER_URL, "stance": "contradicts"},
+    ]
+    replies = [reply(search_call("water")), reply(read_call(WATER_URL)), reply(finish_call(quotes=quotes))]
+    result, _, _ = run(monkeypatch, replies, fake_search=fake_search, fake_reader=fake_reader)
+
+    assert [quote.found_on_page for quote in result.quotes] == [True, False]
+    assert [quote.text for quote in result.quotes] == [quote["text"] for quote in quotes]
+    # The verdict does not change in E3; downgrading is E4.
+    assert result.verdict == "TRUE"

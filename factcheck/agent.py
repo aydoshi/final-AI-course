@@ -18,9 +18,10 @@ from factcheck.llm import (
     user_message,
 )
 from factcheck.llm import create_client as create_llm_client
+from factcheck.quotes import check_quotes
 from factcheck.reader import REFUSED_NOT_FROM_SEARCH, is_allowed, read_page
 from factcheck.reader import create_client as create_page_client
-from factcheck.schemas import CheckResult, Claim, FinishArgs, Quote, Step
+from factcheck.schemas import CheckResult, Claim, FinishArgs, Step
 from factcheck.search import SearchError, SearchResult, SearchUsage, search
 from factcheck.search import create_client as create_search_client
 
@@ -437,7 +438,8 @@ def summarize_results(results: list[SearchResult]) -> str:
 
 
 def build_result(state: AgentState, finish: FinishArgs) -> CheckResult:
-    quotes = [Quote(text=quote.text, url=quote.url, stance=quote.stance) for quote in finish.quotes]
+    # Each quote is checked only against the page text the model received from its URL.
+    quotes = check_quotes(finish.quotes, state.page_texts)
     # Provisional verdict: E4 applies the verdict rules here and may downgrade it.
     return CheckResult(
         claim=state.claim,
