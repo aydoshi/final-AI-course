@@ -199,3 +199,12 @@ Reasons come from those files, the proposal, the course requirements or our plan
 - **Decision:** Add python-dotenv to the project. It loads the `.env` file into environment variables when the program starts. The code still reads keys through `os.environ`.
 - **Reason:** Keys must come from environment variables, not from code. Without python-dotenv, every new terminal or IDE session would need the keys set by hand.
 - **Consequences:** This changes the stack in `PLAN.md`. The library is pinned in `requirements.txt`. `load_dotenv()` is called only in the task that reads keys, not in F2.
+
+### 30. Model check passed in F4
+
+- **Decision:** Keep Gemini 3.5 Flash-Lite as the model for the agent.
+- **Reason:** On 2026-12-08, a forced call of a `finish` function with a verdict enum returned a valid call on 5 of 5 simple claims, and all 5 verdicts matched the expected answers. This meets the "valid calls on 5 of 5 claims" requirement from F3.
+- **Consequences:**
+  - The check used one function and simple claims, with no search or page text, so it does not show how the model reasons on real evidence. That is tested in R3.
+  - The call forced the `finish` function. Choosing between `search`, `read_page` and `finish` is untested and belongs to A4.
+  - 5 of the 500 daily requests were used.
