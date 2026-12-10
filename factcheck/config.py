@@ -33,3 +33,9 @@ PAGE_MAX_BYTES = 2_000_000  # decompressed download size
 PAGE_MAX_REDIRECTS = 5
 # An honest User-Agent with contact information (Wikimedia asks bots for it). Not a browser.
 READER_USER_AGENT = "FactCheck/0.1 (https://github.com/aydoshi/final-AI-course; student fact-checking project)"
+
+# Cache (R2). run_agent uses this folder unless it is given another one or None.
+CACHE_DIR = ".cache"
+# Raise by one when code changes what is saved, or how a check is made in a file
+# outside agent.FINGERPRINT_SOURCES (for example schemas.py), so old entries are not used.
+CACHE_VERSION = 1

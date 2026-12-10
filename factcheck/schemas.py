@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -62,6 +63,8 @@ class CheckResult(StrictModel):
     quotes: list[Quote] = []
     steps: list[Step] = []
     cached: bool = False
+    # When the cached result was saved (UTC); set only on a result loaded from the cache.
+    cached_at: datetime | None = None
     error: str | None = None
     error_kind: ErrorKind | None = None
 

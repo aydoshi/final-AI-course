@@ -1,10 +1,12 @@
 import io
 import sys
+from datetime import datetime, timezone
 
 import pytest
 
 import cli
 from cli import QUOTE_CHECK_NOTE, clean, format_result, main, use_utf8_output
+from factcheck.config import CACHE_DIR
 from factcheck.schemas import CheckResult, Quote, Step
 
 CLAIM = "The Eiffel Tower was completed in 1889."
@@ -172,6 +174,19 @@ def test_cached_result_is_marked():
     assert "Cached result" in format_result(error_result(cached=True))
 
 
+def test_cached_result_says_when_it_was_saved():
+    saved = datetime(2026, 12, 10, 9, 5, 7, tzinfo=timezone.utc)
+    text = format_result(make_result(cached=True, cached_at=saved))
+    assert (
+        "Cached result: loaded from the cache, not checked again.\n"
+        "Saved in the cache on 2026-12-10 09:05:07 UTC.\n"
+    ) in text
+
+
+def test_fresh_result_has_no_cache_lines():
+    assert "cache" not in format_result(make_result()).lower()
+
+
 def test_step_with_an_error():
     steps = [
         Step(number=1, action="read_page", argument=URL_B, error="HTTP 403"),
@@ -280,9 +295,11 @@ def test_utf8_output_does_not_crash_on_unicode(monkeypatch):
 # --- main: exit codes ---
 
 
-def fake_agent(result: CheckResult, calls: list[str]):
-    def run(claim: str) -> CheckResult:
+def fake_agent(result: CheckResult, calls: list[str], cache_dirs: list | None = None):
+    def run(claim: str, cache_dir=None) -> CheckResult:
         calls.append(claim)
+        if cache_dirs is not None:
+            cache_dirs.append(cache_dir)
         return result
 
     return run
@@ -297,6 +314,21 @@ def test_main_returns_0_for_a_verdict(monkeypatch, capsys, verdict):
     out = capsys.readouterr().out
     assert out.startswith("Checking the claim. This can take about a minute...\n")
     assert f"The agent's verdict: {verdict}" in out
+
+
+def test_main_uses_the_default_cache(monkeypatch):
+    cache_dirs = []
+    monkeypatch.setattr(cli, "run_agent", fake_agent(make_result(), [], cache_dirs))
+    assert main([CLAIM]) == 0
+    assert cache_dirs == [CACHE_DIR]
+
+
+def test_no_cache_option_turns_the_cache_off(monkeypatch):
+    calls, cache_dirs = [], []
+    monkeypatch.setattr(cli, "run_agent", fake_agent(make_result(), calls, cache_dirs))
+    assert main([CLAIM, "--no-cache"]) == 0
+    assert calls == [CLAIM]
+    assert cache_dirs == [None]
 
 
 def test_main_returns_1_for_error(monkeypatch, capsys):
@@ -317,7 +349,7 @@ def test_wrong_usage_exits_with_2_without_calling_the_agent(monkeypatch, capsys,
 
 
 def test_ctrl_c_returns_130_without_traceback(monkeypatch, capsys):
-    def interrupted(claim: str) -> CheckResult:
+    def interrupted(claim: str, cache_dir=None) -> CheckResult:
         raise KeyboardInterrupt
 
     monkeypatch.setattr(cli, "run_agent", interrupted)
@@ -328,7 +360,7 @@ def test_ctrl_c_returns_130_without_traceback(monkeypatch, capsys):
 
 
 def test_programming_errors_are_not_hidden(monkeypatch):
-    def broken(claim: str) -> CheckResult:
+    def broken(claim: str, cache_dir=None) -> CheckResult:
         raise KeyError("bug")
 
     monkeypatch.setattr(cli, "run_agent", broken)

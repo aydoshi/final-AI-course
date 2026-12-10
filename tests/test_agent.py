@@ -2,7 +2,7 @@ import httpx
 import pytest
 from google.genai import types
 
-from factcheck import agent, reader, retry
+from factcheck import agent, cache, reader, retry
 from factcheck.config import (
     MAX_LLM_CALLS,
     MAX_PAGES,
@@ -26,6 +26,13 @@ def waits(monkeypatch):
         agent, "with_retries", lambda operation: retry.with_retries(operation, sleep=recorded.append)
     )
     return recorded
+
+
+@pytest.fixture(autouse=True)
+def own_working_folder(monkeypatch, tmp_path):
+    """The default cache folder is relative, so no test writes into the repository."""
+    monkeypatch.chdir(tmp_path)
+
 
 VALID_FINISH = {
     "verdict": "TRUE",
@@ -889,3 +896,398 @@ def test_not_enough_data_is_never_upgraded(monkeypatch):
     assert result.quotes[0].found_on_page is True
     assert result.proposed_verdict == "NOT ENOUGH DATA"
     assert result.verdict == "NOT ENOUGH DATA"
+
+
+# --- cache (R2) ---
+
+OTHER_CLAIM = "Ice melts at 0 degrees Celsius."
+
+
+def run_claim(monkeypatch, claim, replies, cache_dir, fake_search=None, fake_reader=None, **kwargs):
+    """Run one check with fakes and the given cache folder."""
+    fake_llm = FakeLLM(replies)
+    fake_search = fake_search or FakeSearch()
+    fake_reader = fake_reader or FakeReader()
+    monkeypatch.setattr(agent, "call_llm", fake_llm)
+    monkeypatch.setattr(agent, "search", fake_search)
+    monkeypatch.setattr(agent, "read_page", fake_reader)
+    result = agent.run_agent(
+        claim,
+        llm_client=object(),
+        search_client=object(),
+        page_client=object(),
+        cache_dir=cache_dir,
+        **kwargs,
+    )
+    return result, fake_llm, fake_search, fake_reader
+
+
+def full_check_replies(query: str = "water boiling point") -> list[LLMResponse]:
+    """Search, read the found page, then finish with a quote from it."""
+    return [reply(search_call(query)), reply(read_call(WATER_URL)), reply(finish_call())]
+
+
+def water_search() -> FakeSearch:
+    return FakeSearch(results=[result_for(WATER_URL)])
+
+
+def water_reader() -> FakeReader:
+    return FakeReader({WATER_URL: good_page(WATER_URL)})
+
+
+def files_in(folder) -> list:
+    return [path for path in folder.rglob("*") if path.is_file()] if folder.exists() else []
+
+
+def test_search_cache_miss_then_hit(monkeypatch, tmp_path):
+    first, _, first_search, _ = run_claim(
+        monkeypatch, CLAIM, full_check_replies("water boiling point"), tmp_path,
+        water_search(), water_reader(),
+    )
+    assert first_search.queries == ["water boiling point"]
+    assert first.steps[0].summary == "1 result: example.com"
+
+    search_usage = SearchUsage()
+    # Another claim, so the finished check is not reused; spaces in the query differ.
+    second, fake_llm, second_search, _ = run_claim(
+        monkeypatch, OTHER_CLAIM, full_check_replies("  water   boiling point "), tmp_path,
+        FakeSearch(), water_reader(), search_usage=search_usage,
+    )
+    assert second_search.queries == []
+    assert search_usage == SearchUsage()
+    assert second.steps[0].summary == "1 result: example.com (from cache)"
+    results = fake_llm.tool_results(1)[0][1]
+    assert results["results"][0]["url"] == WATER_URL
+    assert results["searches_left"] == MAX_SEARCHES - 1
+    assert second.verdict == "TRUE"  # the cached result made the URL readable
+
+
+def test_search_with_other_excluded_domains_is_a_miss(monkeypatch, tmp_path):
+    run_claim(monkeypatch, CLAIM, full_check_replies(), tmp_path, water_search(), water_reader())
+    _, _, second_search, _ = run_claim(
+        monkeypatch, OTHER_CLAIM, full_check_replies(), tmp_path, water_search(), water_reader(),
+        excluded_domains=["snopes.com"],
+    )
+    assert second_search.queries == ["water boiling point"]
+
+
+def test_failed_search_and_error_result_are_not_saved(monkeypatch, tmp_path):
+    failing = FakeSearch(error=SearchError("Tavily refused the request.", "config"))
+    result, _, _, _ = run_claim(
+        monkeypatch, CLAIM, [reply(search_call("water"))], tmp_path, failing
+    )
+    assert result.verdict == "ERROR"
+    assert files_in(tmp_path / ".cache") == []
+    assert files_in(tmp_path) == []
+
+    # The next check sends the search again.
+    _, _, again, _ = run_claim(
+        monkeypatch, CLAIM, full_check_replies("water"), tmp_path, water_search(), water_reader()
+    )
+    assert again.queries == ["water"]
+
+
+def test_cached_searches_still_count_toward_the_search_limit(monkeypatch, tmp_path):
+    for n in range(MAX_SEARCHES):
+        cache.save_search(tmp_path, f"query {n}", (), [result_for(f"https://example.com/{n}")])
+    replies = [reply(search_call(f"query {n}")) for n in range(MAX_SEARCHES + 1)]
+    replies.append(reply(finish_call()))
+    result, fake_llm, fake_search, _ = run_claim(monkeypatch, CLAIM, replies, tmp_path)
+
+    assert fake_search.queries == []
+    searches_left = [fake_llm.tool_results(n)[0][1]["searches_left"] for n in (1, 2, 3)]
+    assert searches_left == [2, 1, 0]
+    assert "search limit reached" in result.steps[MAX_SEARCHES].error
+
+
+def test_page_cache_miss_then_hit(monkeypatch, tmp_path):
+    first, _, _, first_reader = run_claim(
+        monkeypatch, CLAIM, full_check_replies(), tmp_path, water_search(), water_reader()
+    )
+    assert first_reader.urls == [WATER_URL]
+    assert first.steps[1].summary == f"{len(WATER_TEXT)} characters"
+
+    second, fake_llm, _, second_reader = run_claim(
+        monkeypatch, OTHER_CLAIM, full_check_replies("other query"), tmp_path,
+        water_search(), FakeReader(),
+    )
+    assert second_reader.urls == []
+    assert second.steps[1].summary == f"{len(WATER_TEXT)} characters (from cache)"
+    page_result = fake_llm.tool_results(2)[0][1]
+    assert page_result["text"] == WATER_TEXT
+    assert page_result["pages_left"] == MAX_PAGES - 1
+    # The quote check uses the cached text, exactly as the model saw it.
+    assert second.quotes[0].found_on_page is True
+    assert second.verdict == "TRUE"
+
+
+def test_truncated_page_keeps_its_note_from_the_cache(monkeypatch, tmp_path):
+    cache.save_page(tmp_path, good_page(WATER_URL, truncated=True))
+    result, fake_llm, _, _ = run_claim(
+        monkeypatch, CLAIM, full_check_replies(), tmp_path, water_search(), FakeReader()
+    )
+    assert result.steps[1].summary == f"{len(WATER_TEXT)} characters, truncated (from cache)"
+    assert fake_llm.tool_results(2)[0][1]["note"] == agent.TRUNCATED_NOTE
+
+
+def test_failed_page_is_not_saved(monkeypatch, tmp_path):
+    run_claim(monkeypatch, CLAIM, full_check_replies(), tmp_path, water_search(), FakeReader())
+    assert files_in(tmp_path / "pages") == []
+    _, _, _, reader_again = run_claim(
+        monkeypatch, OTHER_CLAIM, full_check_replies("other query"), tmp_path,
+        water_search(), FakeReader(),
+    )
+    assert reader_again.urls == [WATER_URL]
+
+
+def test_cached_page_from_a_url_not_returned_by_search_is_refused(monkeypatch, tmp_path):
+    cache.save_page(tmp_path, good_page(WATER_URL))
+    replies = [reply(read_call(WATER_URL)), reply(finish_call())]
+    result, fake_llm, _, fake_reader = run_claim(monkeypatch, CLAIM, replies, tmp_path)
+
+    assert fake_reader.urls == []
+    assert result.steps[0].error == reader.REFUSED_NOT_FROM_SEARCH
+    response = fake_llm.tool_results(1)[0][1]
+    assert "text" not in response
+    assert response["pages_left"] == MAX_PAGES
+    assert result.quotes[0].found_on_page is False
+    assert result.verdict == "NOT ENOUGH DATA"
+
+
+def test_cached_pages_still_count_toward_the_page_limit(monkeypatch, tmp_path):
+    urls = [f"https://example.com/page{n}" for n in range(MAX_PAGES + 1)]
+    for url in urls:
+        cache.save_page(tmp_path, good_page(url))
+    fake_search = FakeSearch(results=[result_for(url) for url in urls])
+    replies = [reply(search_call("water")), reply(*[read_call(url) for url in urls])]
+    replies.append(reply(finish_call()))
+    result, fake_llm, _, fake_reader = run_claim(monkeypatch, CLAIM, replies, tmp_path, fake_search)
+
+    assert fake_reader.urls == []
+    responses = [response for _, response in fake_llm.tool_results(2)]
+    assert [response["pages_left"] for response in responses[:MAX_PAGES]] == list(
+        range(MAX_PAGES - 1, -1, -1)
+    )
+    assert responses[MAX_PAGES]["error"] == agent.PAGE_LIMIT_MESSAGE
+    assert "page limit reached" in result.steps[-2].error
+
+
+def test_check_cache_hit_uses_no_llm_search_or_page_request(monkeypatch, tmp_path):
+    first, _, _, _ = run_claim(
+        monkeypatch, CLAIM, full_check_replies(), tmp_path, water_search(), water_reader()
+    )
+    assert first.cached is False
+    assert first.cached_at is None
+
+    def no_client():
+        raise AssertionError("a cached check must not create a client")
+
+    monkeypatch.setattr(agent, "create_llm_client", no_client)
+    monkeypatch.setattr(agent, "create_search_client", no_client)
+    monkeypatch.setattr(agent, "create_page_client", no_client)
+    fake_llm, fake_search, fake_reader = FakeLLM([]), FakeSearch(), FakeReader()
+    monkeypatch.setattr(agent, "call_llm", fake_llm)
+    monkeypatch.setattr(agent, "search", fake_search)
+    monkeypatch.setattr(agent, "read_page", fake_reader)
+    llm_usage, search_usage = Usage(), SearchUsage()
+
+    second = agent.run_agent(
+        CLAIM, cache_dir=tmp_path, llm_usage=llm_usage, search_usage=search_usage
+    )
+    assert fake_llm.calls == 0
+    assert fake_search.queries == [] and fake_reader.urls == []
+    assert llm_usage == Usage() and search_usage == SearchUsage()
+    assert second.cached is True
+    assert second.cached_at is not None
+    assert second.model_dump(exclude={"cached", "cached_at"}) == first.model_dump(
+        exclude={"cached", "cached_at"}
+    )
+
+
+def test_claims_that_differ_only_in_case_and_spaces_share_an_entry(monkeypatch, tmp_path):
+    run_claim(monkeypatch, CLAIM, full_check_replies(), tmp_path, water_search(), water_reader())
+    typed = "  water BOILS at 100   degrees celsius\tat sea level. "
+    result, fake_llm, _, _ = run_claim(monkeypatch, typed, [], tmp_path)
+    assert fake_llm.calls == 0
+    assert result.cached is True
+    assert result.claim == typed.strip()  # shown as typed this time
+
+
+def test_check_cache_saves_the_cost_of_the_run(monkeypatch, tmp_path):
+    # Counters that already hold an earlier check: only this run's part is saved.
+    llm_usage = Usage(requests=10, input_tokens=100, output_tokens=50)
+    search_usage = SearchUsage(searches=4, credits=4)
+    run_claim(
+        monkeypatch, CLAIM, full_check_replies(), tmp_path, water_search(), water_reader(),
+        llm_usage=llm_usage, search_usage=search_usage,
+    )
+    entry = cache.load_check(tmp_path, CLAIM, agent.check_fingerprint(()))
+    assert entry.run.gemini_requests == 3
+    assert entry.run.input_tokens == 0  # FakeLLM does not count tokens
+    assert entry.run.tavily_searches == 1
+    assert entry.run.seconds >= 0
+    assert entry.created_at.tzinfo is not None
+    assert entry.result.cached is False
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("SYSTEM_PROMPT", agent.SYSTEM_PROMPT + " Changed."),
+        ("MODEL_NAME", "another-model"),
+        ("MAX_LLM_CALLS", MAX_LLM_CALLS + 1),
+        ("MAX_PAGES", MAX_PAGES - 1),
+        ("MIN_QUOTE_WORDS", 4),
+        ("CACHE_VERSION", agent.CACHE_VERSION + 1),
+    ],
+)
+def test_changed_prompt_model_or_limit_makes_the_check_cache_miss(monkeypatch, tmp_path, name, value):
+    run_claim(monkeypatch, CLAIM, full_check_replies(), tmp_path, water_search(), water_reader())
+    monkeypatch.setattr(agent, name, value)
+    result, fake_llm, _, _ = run_claim(monkeypatch, CLAIM, [reply(finish_call())], tmp_path)
+    assert fake_llm.calls == 1
+    assert result.cached is False
+
+
+def test_changed_tools_make_the_check_cache_miss(monkeypatch, tmp_path):
+    run_claim(monkeypatch, CLAIM, full_check_replies(), tmp_path, water_search(), water_reader())
+    changed = [dict(tool) for tool in agent.TOOLS]
+    changed[0]["description"] = "Another description."
+    monkeypatch.setattr(agent, "TOOLS", changed)
+    _, fake_llm, _, _ = run_claim(monkeypatch, CLAIM, [reply(finish_call())], tmp_path)
+    assert fake_llm.calls == 1
+
+
+def test_changed_excluded_domains_make_the_check_cache_miss(monkeypatch, tmp_path):
+    run_claim(monkeypatch, CLAIM, full_check_replies(), tmp_path, water_search(), water_reader())
+    _, fake_llm, _, _ = run_claim(
+        monkeypatch, CLAIM, [reply(finish_call())], tmp_path, excluded_domains=["snopes.com"]
+    )
+    assert fake_llm.calls == 1
+
+
+def test_excluded_domains_in_another_order_share_an_entry(monkeypatch, tmp_path):
+    run_claim(
+        monkeypatch, CLAIM, full_check_replies(), tmp_path, water_search(), water_reader(),
+        excluded_domains=["snopes.com", "politifact.com"],
+    )
+    result, fake_llm, _, _ = run_claim(
+        monkeypatch, CLAIM, [], tmp_path, excluded_domains=["politifact.com", "Snopes.com"]
+    )
+    assert fake_llm.calls == 0
+    assert result.cached is True
+
+
+def test_error_result_is_not_saved(monkeypatch, tmp_path):
+    replies = [reply(text="no tool call") for _ in range(MAX_LLM_CALLS)]
+    result, _, _, _ = run_claim(monkeypatch, CLAIM, replies, tmp_path)
+    assert result.verdict == "ERROR"
+    assert files_in(tmp_path / "checks") == []
+    # Next time the check runs again.
+    _, fake_llm, _, _ = run_claim(monkeypatch, CLAIM, [reply(finish_call())], tmp_path)
+    assert fake_llm.calls == 1
+
+
+def test_not_enough_data_is_saved(monkeypatch, tmp_path):
+    result, _, _, _ = run_claim(monkeypatch, CLAIM, [reply(finish_call())], tmp_path)
+    assert result.verdict == "NOT ENOUGH DATA"
+    again, fake_llm, _, _ = run_claim(monkeypatch, CLAIM, [], tmp_path)
+    assert fake_llm.calls == 0
+    assert again.cached is True
+    assert again.verdict == "NOT ENOUGH DATA"
+
+
+def test_cache_dir_none_writes_nothing(monkeypatch, tmp_path):
+    for _ in range(2):
+        result, fake_llm, fake_search, fake_reader = run_claim(
+            monkeypatch, CLAIM, full_check_replies(), None, water_search(), water_reader()
+        )
+        assert fake_llm.calls == 3
+        assert fake_search.queries == ["water boiling point"]
+        assert fake_reader.urls == [WATER_URL]
+        assert result.cached is False
+    # tmp_path is also the working folder, where the default .cache would be.
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_default_cache_folder_is_used(monkeypatch, tmp_path):
+    fake_llm = FakeLLM(full_check_replies())
+    monkeypatch.setattr(agent, "call_llm", fake_llm)
+    monkeypatch.setattr(agent, "search", water_search())
+    monkeypatch.setattr(agent, "read_page", water_reader())
+    agent.run_agent(CLAIM, llm_client=object(), search_client=object(), page_client=object())
+    for kind in ("searches", "pages", "checks"):
+        assert len(files_in(tmp_path / ".cache" / kind)) == 1
+
+
+def test_failed_cache_writes_do_not_lose_the_result(monkeypatch, tmp_path):
+    def locked(source, target):
+        raise PermissionError("[WinError 5] Access is denied")
+
+    monkeypatch.setattr(cache.os, "replace", locked)
+    with pytest.warns(UserWarning) as warned:
+        result, _, _, _ = run_claim(
+            monkeypatch, CLAIM, full_check_replies(), tmp_path, water_search(), water_reader()
+        )
+    assert result.verdict == "TRUE"
+    assert result.quotes[0].found_on_page is True
+    # One warning each for the search, the page and the check, each naming its folder.
+    messages = [str(warning.message) for warning in warned]
+    assert len(messages) == 3
+    for kind, message in zip(("searches", "pages", "checks"), messages):
+        assert str(tmp_path / kind) in message
+        assert "Access is denied" in message
+    assert files_in(tmp_path) == []
+
+
+def copy_sources(folder) -> list:
+    copies = []
+    for source in agent.FINGERPRINT_SOURCES:
+        copy = folder / source.name
+        copy.write_bytes(source.read_bytes())
+        copies.append(copy)
+    return copies
+
+
+def test_fingerprint_sources_are_the_code_that_decides_a_check():
+    names = [path.name for path in agent.FINGERPRINT_SOURCES]
+    assert names == ["agent.py", "quotes.py", "verdict.py", "reader.py", "search.py", "llm.py"]
+    assert all(path.is_file() for path in agent.FINGERPRINT_SOURCES)
+
+
+@pytest.mark.parametrize("index", range(6))
+def test_changed_source_file_changes_the_fingerprint(monkeypatch, tmp_path, index):
+    copies = copy_sources(tmp_path)
+    monkeypatch.setattr(agent, "FINGERPRINT_SOURCES", copies)
+    before = agent.check_fingerprint(())
+    assert before == agent.check_fingerprint(())  # the same code gives the same hash
+    copies[index].write_bytes(copies[index].read_bytes() + b"\n# changed\n")
+    assert agent.check_fingerprint(()) != before
+
+
+def test_line_endings_of_the_sources_do_not_change_the_fingerprint(monkeypatch, tmp_path):
+    copies = copy_sources(tmp_path)
+    monkeypatch.setattr(agent, "FINGERPRINT_SOURCES", copies)
+    for copy in copies:
+        copy.write_bytes(copy.read_bytes().replace(b"\r\n", b"\n"))
+    with_lf = agent.check_fingerprint(())
+    for copy in copies:
+        copy.write_bytes(copy.read_bytes().replace(b"\n", b"\r\n"))
+    assert agent.check_fingerprint(()) == with_lf
+
+
+def test_changed_source_file_makes_the_check_cache_miss(monkeypatch, tmp_path):
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    copies = copy_sources(sources)
+    monkeypatch.setattr(agent, "FINGERPRINT_SOURCES", copies)
+    cache_dir = tmp_path / "cache"
+    run_claim(monkeypatch, CLAIM, full_check_replies(), cache_dir, water_search(), water_reader())
+    _, unchanged, _, _ = run_claim(monkeypatch, CLAIM, [], cache_dir)
+    assert unchanged.calls == 0
+
+    verdict_source = copies[2]
+    verdict_source.write_bytes(verdict_source.read_bytes() + b"\n# changed rules\n")
+    result, fake_llm, _, _ = run_claim(monkeypatch, CLAIM, [reply(finish_call())], cache_dir)
+    assert fake_llm.calls == 1
+    assert result.cached is False

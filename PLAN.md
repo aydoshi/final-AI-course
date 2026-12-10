@@ -210,7 +210,7 @@ Stage A does not start until these are met.
 - [x] **R1. Error handling** (P0, M; depends on: E4)
   - Retry on rate limits and temporary failures, with a pause
   - Return `ERROR` with a readable reason
-- [ ] **R2. Cache** (P0, M; depends on: E4)
+- [x] **R2. Cache** (P0, M; depends on: E4)
   - Save search results, pages and finished checks on disk
   - Mark cached results as cached
   - Ignore a finished check if the prompt, model or limits have changed

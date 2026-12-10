@@ -10,6 +10,7 @@ import sys
 import unicodedata
 
 from factcheck.agent import run_agent
+from factcheck.config import CACHE_DIR
 from factcheck.schemas import CheckResult, Quote, Step
 
 WAIT_MESSAGE = "Checking the claim. This can take about a minute..."
@@ -87,7 +88,10 @@ def format_result(result: CheckResult) -> str:
     """The whole printed report for one result. A pure function: no printing, no I/O."""
     lines = [f"Claim: {clean(result.claim)}", ""]
     if result.cached:
-        lines += ["Cached result: loaded from the cache, not checked again.", ""]
+        lines.append("Cached result: loaded from the cache, not checked again.")
+        if result.cached_at is not None:
+            lines.append(f"Saved in the cache on {result.cached_at:%Y-%m-%d %H:%M:%S} UTC.")
+        lines.append("")
 
     if result.verdict == "ERROR":
         # An ERROR is a technical failure, never a verdict about the claim.
@@ -140,24 +144,29 @@ def use_utf8_output() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
 
-def parse_args(argv: list[str] | None) -> str:
-    """The claim from the command line. Exits with code 2 on wrong usage."""
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    """The claim and options from the command line. Exits with code 2 on wrong usage."""
     parser = argparse.ArgumentParser(
         description="Check a factual claim in English against open web sources."
     )
     parser.add_argument("claim", help="the claim to check, in quotes")
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="check the claim again: do not read or write the cache",
+    )
     args = parser.parse_args(argv)
     if not args.claim.strip():
         parser.error("the claim is empty")
-    return args.claim
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
     use_utf8_output()
-    claim = parse_args(argv)
+    args = parse_args(argv)
     try:
         print(WAIT_MESSAGE, flush=True)
-        result = run_agent(claim)
+        result = run_agent(args.claim, cache_dir=None if args.no_cache else CACHE_DIR)
     except KeyboardInterrupt:
         print(INTERRUPTED_MESSAGE, file=sys.stderr)
         return EXIT_INTERRUPTED

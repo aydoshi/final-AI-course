@@ -1,5 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
+from time import monotonic
 from typing import Any
 from urllib.parse import urlparse
 
@@ -7,7 +9,21 @@ import httpx
 from google.genai import types
 from pydantic import ValidationError
 
-from factcheck.config import MAX_LLM_CALLS, MAX_PAGES, MAX_SEARCHES, PAGE_MAX_CHARS
+from factcheck import cache
+from factcheck.config import (
+    CACHE_DIR,
+    CACHE_VERSION,
+    MAX_LLM_CALLS,
+    MAX_PAGES,
+    MAX_SEARCHES,
+    MIN_QUOTE_WORDS,
+    MODEL_NAME,
+    PAGE_MAX_BYTES,
+    PAGE_MAX_CHARS,
+    PAGE_MAX_REDIRECTS,
+    SEARCH_DEPTH,
+    SEARCH_MAX_RESULTS,
+)
 from factcheck.llm import (
     LLMResponse,
     ToolCall,
@@ -146,6 +162,12 @@ PAGE_LIMIT_MESSAGE = (
 ALREADY_READ_NOTE = "Already read in this check: use the text from the earlier result."
 TRUNCATED_NOTE = f"The page text was cut to {PAGE_MAX_CHARS} characters."
 SKIPPED_ERROR = "not run: finish was called in the same reply"
+FROM_CACHE = " (from cache)"
+# Code that decides a check. Its text is part of the check fingerprint.
+FINGERPRINT_SOURCES = [
+    Path(__file__).parent / name
+    for name in ("agent.py", "quotes.py", "verdict.py", "reader.py", "search.py", "llm.py")
+]
 
 
 @dataclass
@@ -165,6 +187,36 @@ class AgentState:
     failed_pages: dict[str, str] = field(default_factory=dict)
     # Problems of the last rejected finish call, used in the ERROR message.
     last_finish_problem: str | None = None
+    # Folder of the search and page cache; None turns the cache off.
+    cache_dir: Path | None = None
+
+
+def check_fingerprint(excluded_domains: Sequence[str]) -> str:
+    """A hash of everything that can change a finished check. If any part changes,
+    old check entries are no longer found. The source files are part of it, so any
+    edit to them, even a comment, makes old checks miss. Code outside these files
+    needs a new CACHE_VERSION."""
+    return cache.fingerprint(
+        {
+            "cache_version": CACHE_VERSION,
+            "source": cache.source_hash(FINGERPRINT_SOURCES),
+            "model": MODEL_NAME,
+            "system_prompt": SYSTEM_PROMPT,
+            "tools": TOOLS,
+            "limits": {
+                "max_llm_calls": MAX_LLM_CALLS,
+                "max_searches": MAX_SEARCHES,
+                "max_pages": MAX_PAGES,
+                "page_max_chars": PAGE_MAX_CHARS,
+                "page_max_bytes": PAGE_MAX_BYTES,
+                "page_max_redirects": PAGE_MAX_REDIRECTS,
+                "search_depth": SEARCH_DEPTH,
+                "search_max_results": SEARCH_MAX_RESULTS,
+                "min_quote_words": MIN_QUOTE_WORDS,
+            },
+            "excluded_domains": cache.normalize_domains(excluded_domains),
+        }
+    )
 
 
 def run_agent(
@@ -175,21 +227,73 @@ def run_agent(
     excluded_domains: Sequence[str] = (),
     llm_usage: Usage | None = None,
     search_usage: SearchUsage | None = None,
+    cache_dir: str | Path | None = CACHE_DIR,
 ) -> CheckResult:
     """Check one claim. Clients and usage counters are created when not given.
 
     page_client must never be the search client: the search client sends our
     Tavily key in its headers, and every website would receive it.
 
+    With a cache_dir, a finished check of the same claim with the same
+    fingerprint is returned as cached, with no request at all. Otherwise the
+    check runs, reusing cached searches and pages, and a result that is not
+    ERROR is saved. cache_dir=None turns the cache off.
+
     Raises ValueError for an empty claim. Any LLM or search failure gives an ERROR result.
     LLM calls and searches are retried (R1); retries use quota but not the agent limits.
     """
     claim_text = Claim(text=claim).text
+    cache_path = Path(cache_dir) if cache_dir is not None else None
+    fingerprint = check_fingerprint(excluded_domains)
+    if cache_path is not None:
+        entry = cache.load_check(cache_path, claim_text, fingerprint)
+        if entry is not None:
+            # The claim is shown as the user typed it this time.
+            return entry.result.model_copy(
+                update={"claim": claim_text, "cached": True, "cached_at": entry.created_at}
+            )
+
     if llm_usage is None:
         llm_usage = Usage()
     if search_usage is None:
         search_usage = SearchUsage()
-    state = AgentState(claim=claim_text, messages=[user_message(f"Claim to check: {claim_text}")])
+    # Counters may already hold earlier checks, so this run's cost is the difference.
+    llm_before = llm_usage.model_copy()
+    search_before = search_usage.model_copy()
+    started = monotonic()
+    state = AgentState(
+        claim=claim_text,
+        messages=[user_message(f"Claim to check: {claim_text}")],
+        cache_dir=cache_path,
+    )
+    result = run_with_clients(
+        state, llm_client, search_client, page_client, llm_usage, search_usage, excluded_domains
+    )
+    if cache_path is not None and result.verdict != "ERROR":
+        run = cache.RunStats(
+            seconds=round(monotonic() - started, 1),
+            gemini_requests=llm_usage.requests - llm_before.requests,
+            input_tokens=llm_usage.input_tokens - llm_before.input_tokens,
+            output_tokens=llm_usage.output_tokens - llm_before.output_tokens,
+            tavily_searches=search_usage.searches - search_before.searches,
+            tavily_credits=search_usage.credits - search_before.credits,
+            tavily_searches_without_credit_info=search_usage.searches_without_credit_info
+            - search_before.searches_without_credit_info,
+        )
+        cache.save_check(cache_path, claim_text, fingerprint, result, run)
+    return result
+
+
+def run_with_clients(
+    state: AgentState,
+    llm_client: Any,
+    search_client: httpx.Client | None,
+    page_client: httpx.Client | None,
+    llm_usage: Usage,
+    search_usage: SearchUsage,
+    excluded_domains: Sequence[str],
+) -> CheckResult:
+    """Create the clients that were not given, run the loop, and close what we created."""
     owns_search_client = search_client is None
     owns_page_client = page_client is None
     try:
@@ -307,6 +411,7 @@ def run_search_call(
     """Run one search, with retries. A SearchError is recorded as a step and then raised.
 
     The search counts once toward MAX_SEARCHES, however many attempts it needed.
+    A cached search sends no request but still counts, so the agent behaves the same.
     """
     query = arguments.get("query")
     if not isinstance(query, str) or not query.strip():
@@ -320,13 +425,23 @@ def run_search_call(
         return {"error": SEARCH_LIMIT_MESSAGE}
 
     state.searches_used += 1
-    try:
-        results = with_retries(lambda: search(search_client, query, search_usage, excluded_domains))
-    except SearchError as error:
-        add_step(state, "search", query, error=f"search failed: {failure_message(error)}")
-        raise
+    results = None
+    if state.cache_dir is not None:
+        results = cache.load_search(state.cache_dir, query, excluded_domains)
+    from_cache = results is not None
+    if results is None:
+        try:
+            results = with_retries(
+                lambda: search(search_client, query, search_usage, excluded_domains)
+            )
+        except SearchError as error:
+            add_step(state, "search", query, error=f"search failed: {failure_message(error)}")
+            raise
+        if state.cache_dir is not None:
+            cache.save_search(state.cache_dir, query, excluded_domains, results)
     state.allowed_urls.update(result.url for result in results)
-    add_step(state, "search", query, summary=summarize_results(results))
+    summary = summarize_results(results) + (FROM_CACHE if from_cache else "")
+    add_step(state, "search", query, summary=summary)
     return {
         "results": [result.model_dump() for result in results],
         "searches_left": MAX_SEARCHES - state.searches_used,
@@ -339,7 +454,8 @@ def run_read_page_call(
     """Read one page. A page problem goes back to the model; it never stops the check.
 
     Only a real request uses a page attempt: invalid arguments, refused URLs
-    and repeats do not.
+    and repeats do not. A page from the cache also uses an attempt, so the agent
+    behaves the same; it is looked up only after the URL check.
     """
     url = arguments.get("url")
     if not isinstance(url, str) or not url.strip():
@@ -363,7 +479,14 @@ def run_read_page_call(
         return {"url": url, "error": PAGE_LIMIT_MESSAGE}
 
     state.page_attempts += 1
-    page = read_page(page_client, url, state.allowed_urls)
+    page = None
+    if state.cache_dir is not None:
+        page = cache.load_page(state.cache_dir, url)
+    from_cache = page is not None
+    if page is None:
+        page = read_page(page_client, url, state.allowed_urls)
+        if page.error is None and state.cache_dir is not None:
+            cache.save_page(state.cache_dir, page)
     if page.error is not None:
         state.failed_pages[url] = page.error
         add_step(state, "read_page", url, error=page.error)
@@ -375,6 +498,8 @@ def run_read_page_call(
     if page.truncated:
         summary += ", truncated"
         result["note"] = TRUNCATED_NOTE
+    if from_cache:
+        summary += FROM_CACHE
     result["pages_left"] = pages_left(state)
     add_step(state, "read_page", url, summary=summary)
     return result
