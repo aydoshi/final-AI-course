@@ -277,6 +277,12 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
 def run_command(args: argparse.Namespace) -> int:
     run_dir = RESULTS_DIR / args.run_id
     claims = load_claims(Path(args.claims), Path(args.labels))
+    if all(claim.fresh is None for claim in claims):
+        print(
+            f"Warning: {args.claims} has no fresh column; "
+            "fresh vs older metrics will not be available.",
+            file=sys.stderr,
+        )
     check_run_config(
         run_dir, {"system": args.system, "claims": args.claims, "labels": args.labels}
     )

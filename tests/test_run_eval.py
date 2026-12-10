@@ -284,6 +284,35 @@ def test_complete_run_prints_and_saves_metrics(cli_setup, monkeypatch, capsys):
     assert run["system"] == "fake" and "snopes.com" in run["excluded_domains"]
 
 
+def test_run_with_a_fresh_column_gives_no_warning(cli_setup, monkeypatch, capsys):
+    args, _ = cli_setup
+    use_system(monkeypatch, FakeSystem({"Claim one.": [verdict("TRUE")], "Claim two.": [verdict("FALSE")], "Claim three.": [verdict("NOT ENOUGH DATA")]}))
+
+    assert run_eval.main(args) == run_eval.EXIT_DONE
+
+    captured = capsys.readouterr()
+    assert "no fresh column" not in captured.err
+    assert "Fresh claims: 1 of 1 (100.0%)" in captured.out
+    assert "Older claims: 2 of 2 (100.0%)" in captured.out
+
+
+def test_run_without_a_fresh_column_warns_and_says_not_available(tmp_path, monkeypatch, capsys):
+    # Like dev_claims.csv: a recent column is not read as fresh.
+    claims_path = write(tmp_path / "claims.csv", "id,claim,recent\nT01,Claim one.,yes\n")
+    labels_path = write(tmp_path / "labels.csv", "id,label\nT01,TRUE\n")
+    monkeypatch.setattr(run_eval, "RESULTS_DIR", tmp_path / "results")
+    use_system(monkeypatch, FakeSystem({"Claim one.": [verdict("TRUE")]}))
+    args = ["run", "--claims", str(claims_path), "--labels", str(labels_path), "--system", "fake", "--run-id", "r1"]
+
+    assert run_eval.main(args) == run_eval.EXIT_DONE
+
+    captured = capsys.readouterr()
+    assert f"Warning: {claims_path} has no fresh column" in captured.err
+    assert "Fresh vs older: not available (no fresh column in the claims file)" in captured.out
+    assert "Fresh claims:" not in captured.out
+    assert "Older claims:" not in captured.out
+
+
 def test_quota_stop_exits_with_its_own_code_and_message(cli_setup, monkeypatch, capsys):
     args, _ = cli_setup
     use_system(monkeypatch, FakeSystem({"Claim one.": [verdict("TRUE")], "Claim two.": [error("quota")]}))

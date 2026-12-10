@@ -100,6 +100,23 @@ def test_no_records():
     assert "Overall accuracy: 0 of 0" in format_report(metrics, "fake")
 
 
+def test_report_says_fresh_is_not_available_when_no_claim_has_a_fresh_value():
+    records = [record(1, "TRUE", "TRUE", None, None), record(2, "FALSE", "TRUE", None, None)]
+    report = format_report(compute_metrics(records), "agent")
+    assert "Fresh vs older: not available (no fresh column in the claims file)" in report
+    assert "Fresh claims:" not in report
+    assert "Older claims:" not in report
+    assert "Claims with no fresh value" not in report
+
+
+def test_report_keeps_fresh_lines_when_every_claim_has_a_fresh_value():
+    records = [record(1, "TRUE", "TRUE", True, None), record(2, "FALSE", "TRUE", False, None)]
+    report = format_report(compute_metrics(records), "agent")
+    assert "Fresh claims: 1 of 1 (100.0%)" in report
+    assert "Older claims: 0 of 1 (0.0%)" in report
+    assert "not available" not in report
+
+
 def test_report_gives_the_number_of_claims_behind_each_number():
     report = format_report(compute_metrics(RECORDS), "agent")
     assert "System: agent" in report

@@ -8,6 +8,7 @@ from evaluation.systems import RunCost
 
 VERDICT_COLUMNS = LABELS + ("ERROR",)
 COST_FIELDS = list(RunCost.model_fields)
+FRESH_NOT_AVAILABLE = "not available (no fresh column in the claims file)"
 
 
 def count_correct(records: list[ResultRecord]) -> dict[str, int]:
@@ -65,10 +66,14 @@ def format_report(metrics: dict[str, Any], system: str) -> str:
         "Accuracy per label (counts only):",
     ]
     lines += [f"  {label}: {share(c, percent=False)}" for label, c in metrics["per_label"].items()]
-    lines.append(f"Fresh claims: {share(metrics['fresh'])}")
-    lines.append(f"Older claims: {share(metrics['older'])}")
-    if metrics["fresh_unknown"]:
-        lines.append(f"Claims with no fresh value: {metrics['fresh_unknown']}")
+    if metrics["claims"] and metrics["fresh_unknown"] == metrics["claims"]:
+        # "0 of 0" would look like a result, so say that there is none.
+        lines.append(f"Fresh vs older: {FRESH_NOT_AVAILABLE}")
+    else:
+        lines.append(f"Fresh claims: {share(metrics['fresh'])}")
+        lines.append(f"Older claims: {share(metrics['older'])}")
+        if metrics["fresh_unknown"]:
+            lines.append(f"Claims with no fresh value: {metrics['fresh_unknown']}")
 
     lines.append("Confusion matrix (rows: label, columns: verdict):")
     lines.append("  " + " | ".join(["label"] + list(VERDICT_COLUMNS)))
