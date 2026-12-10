@@ -2,13 +2,30 @@ import httpx
 import pytest
 from google.genai import types
 
-from factcheck import agent, reader
-from factcheck.config import MAX_LLM_CALLS, MAX_PAGES, MAX_SEARCHES, PAGE_MAX_CHARS
+from factcheck import agent, reader, retry
+from factcheck.config import (
+    MAX_LLM_CALLS,
+    MAX_PAGES,
+    MAX_RETRIES,
+    MAX_SEARCHES,
+    PAGE_MAX_CHARS,
+    RETRY_WAITS_SECONDS,
+)
 from factcheck.llm import LLMError, LLMResponse, ToolCall, Usage
 from factcheck.reader import PageResult
 from factcheck.search import SearchError, SearchResult, SearchUsage
 
 CLAIM = "Water boils at 100 degrees Celsius at sea level."
+
+
+@pytest.fixture(autouse=True)
+def waits(monkeypatch):
+    """No test really waits: the agent's retries record their waits here instead."""
+    recorded = []
+    monkeypatch.setattr(
+        agent, "with_retries", lambda operation: retry.with_retries(operation, sleep=recorded.append)
+    )
+    return recorded
 
 VALID_FINISH = {
     "verdict": "TRUE",
@@ -320,38 +337,144 @@ def test_other_calls_run_when_finish_in_the_same_reply_is_malformed(monkeypatch)
 # --- errors ---
 
 
-def test_llm_error_gives_error_result_and_keeps_steps(monkeypatch):
-    replies = [
-        reply(search_call("water")),
-        LLMError("Gemini API error 500: internal", 500, retryable=True),
-    ]
-    result, _, _ = run(monkeypatch, replies)
+def server_error() -> LLMError:
+    return LLMError("Gemini service failed (HTTP 500).", "service", 500, retryable=True)
+
+
+def test_llm_error_gives_error_result_and_keeps_steps(monkeypatch, waits):
+    # The first attempt and all MAX_RETRIES retries fail.
+    replies = [reply(search_call("water"))] + [server_error() for _ in range(MAX_RETRIES + 1)]
+    result, fake_llm, _ = run(monkeypatch, replies)
+    assert fake_llm.calls == 1 + MAX_RETRIES + 1
+    assert waits == list(RETRY_WAITS_SECONDS)
     assert result.verdict == "ERROR"
-    assert result.error == "LLM error: Gemini API error 500: internal"
+    assert result.error_kind == "service"
+    assert result.error == f"Gemini service failed (HTTP 500). Gave up after {MAX_RETRIES + 1} attempts."
     assert [step.action for step in result.steps] == ["search"]
 
 
-def test_search_error_in_the_middle_gives_error_result(monkeypatch):
-    fake_search = FakeSearch(error=SearchError("Network error: connection refused", retryable=True))
+def test_search_error_in_the_middle_gives_error_result(monkeypatch, waits):
+    message = "Could not reach Tavily: network error (connection refused)."
+    fake_search = FakeSearch(error=SearchError(message, "network", retryable=True))
+    search_usage = SearchUsage()
     replies = [reply(search_call("water")), reply(finish_call())]
-    result, fake_llm, _ = run(monkeypatch, replies, fake_search=fake_search)
+    result, fake_llm, _ = run(monkeypatch, replies, fake_search=fake_search, search_usage=search_usage)
     assert fake_llm.calls == 1
+    assert fake_search.queries == ["water"] * (MAX_RETRIES + 1)
+    assert search_usage.searches == MAX_RETRIES + 1  # every attempt is counted
+    assert waits == list(RETRY_WAITS_SECONDS)
     assert result.verdict == "ERROR"
-    assert result.error == "Search error: Network error: connection refused"
-    assert result.steps[0].error == "search failed: Network error: connection refused"
+    assert result.error_kind == "network"
+    assert result.error == f"{message} Gave up after {MAX_RETRIES + 1} attempts."
+    # One step for the search, however many attempts it took.
+    assert len(result.steps) == 1
+    assert result.steps[0].error == f"search failed: {result.error}"
 
 
 def test_missing_key_gives_error_without_any_llm_call(monkeypatch):
     def no_key():
-        raise LLMError("GEMINI_API_KEY is not set")
+        raise LLMError("Gemini API key is missing: GEMINI_API_KEY is not set.", "config")
 
     fake_llm = FakeLLM([])
     monkeypatch.setattr(agent, "create_llm_client", no_key)
     monkeypatch.setattr(agent, "call_llm", fake_llm)
     result = agent.run_agent(CLAIM, search_client=object())
     assert result.verdict == "ERROR"
-    assert result.error == "LLM error: GEMINI_API_KEY is not set"
+    assert result.error_kind == "config"
+    assert result.error == "Gemini API key is missing: GEMINI_API_KEY is not set."
     assert fake_llm.calls == 0
+
+
+# --- retries in the agent ---
+
+
+def test_llm_call_succeeds_after_a_retry_without_using_a_turn(monkeypatch, waits):
+    llm_usage = Usage()
+    replies = [server_error(), reply(search_call("water")), server_error(), server_error(), reply(finish_call())]
+    result, fake_llm, _ = run(monkeypatch, replies, llm_usage=llm_usage)
+    assert fake_llm.calls == 5
+    assert llm_usage.requests == 5  # every attempt uses quota
+    assert waits == [RETRY_WAITS_SECONDS[0], RETRY_WAITS_SECONDS[0], RETRY_WAITS_SECONDS[1]]
+    assert result.proposed_verdict == "TRUE"
+    assert result.error is None and result.error_kind is None
+
+
+def test_call_limit_holds_when_every_call_needs_retries(monkeypatch, waits):
+    """Each turn fails twice and then succeeds; the model never finishes."""
+    replies = []
+    for n in range(MAX_LLM_CALLS):
+        replies += [server_error(), server_error(), reply(search_call(f"query {n}"))]
+    llm_usage = Usage()
+    result, fake_llm, fake_search = run(monkeypatch, replies, llm_usage=llm_usage)
+
+    assert llm_usage.requests == 3 * MAX_LLM_CALLS
+    assert fake_llm.replies == []  # no more requests than prepared
+    # Only the attempts of the last turn are forced to finish.
+    assert fake_llm.force_tools[-3:] == ["finish"] * 3
+    assert fake_llm.force_tools[:-3] == [None] * (3 * (MAX_LLM_CALLS - 1))
+    assert len(fake_search.queries) == MAX_SEARCHES
+    assert result.verdict == "ERROR"
+    assert result.error_kind == "model"
+    assert f"no valid finish within {MAX_LLM_CALLS} LLM calls" in result.error
+
+
+def test_search_succeeds_after_retries_and_counts_once(monkeypatch, waits):
+    class FailsTwice(FakeSearch):
+        def __call__(self, client, query, usage, excluded_domains=()):
+            super().__call__(client, query, usage, excluded_domains)
+            if len(self.queries) <= 2:
+                raise SearchError("Tavily rate limit reached (HTTP 429).", "quota", 429, True, 1.5)
+            return [result_for(WATER_URL)]
+
+    search_usage = SearchUsage()
+    replies = [reply(search_call("water")), reply(finish_call())]
+    result, fake_llm, fake_search = run(monkeypatch, replies, fake_search=FailsTwice(), search_usage=search_usage)
+
+    assert search_usage.searches == 3
+    assert waits == [1.5, 1.5]  # the service's own delay
+    assert fake_llm.tool_results(1)[0][1]["searches_left"] == MAX_SEARCHES - 1
+    assert result.steps[0].error is None
+    assert result.error_kind is None
+
+
+@pytest.mark.parametrize(
+    "error, kind",
+    [
+        (LLMError("Gemini daily request quota is used up (HTTP 429).", "quota", 429), "quota"),
+        (LLMError("Gemini refused the request (HTTP 400).", "config", 400), "config"),
+        (LLMError("No valid answer from the model: no text and no tool call", "model"), "model"),
+    ],
+)
+def test_errors_that_are_not_retryable_stop_at_once(monkeypatch, waits, error, kind):
+    result, fake_llm, _ = run(monkeypatch, [error])
+    assert fake_llm.calls == 1
+    assert waits == []
+    assert result.verdict == "ERROR"
+    assert result.error_kind == kind
+    assert result.error == error.message  # no "Gave up" note after a single attempt
+
+
+def test_every_error_kind_reaches_the_result(monkeypatch):
+    kinds = {
+        "quota": LLMError("Gemini daily request quota is used up.", "quota", 429),
+        "network": LLMError("Could not reach Gemini.", "network", retryable=True),
+        "service": server_error(),
+        "config": LLMError("Gemini refused the request (HTTP 403).", "config", 403),
+        "model": LLMError("No valid answer from the model.", "model"),
+    }
+    for kind, error in kinds.items():
+        result, _, _ = run(monkeypatch, [error] * (MAX_RETRIES + 1))
+        assert result.error_kind == kind
+    # The fifth kind comes from the loop itself, not from an LLMError.
+    bad = ("finish", {**VALID_FINISH, "verdict": "MAYBE"})
+    result, _, _ = run(monkeypatch, [reply(bad) for _ in range(MAX_LLM_CALLS)])
+    assert result.error_kind == "model"
+
+
+def test_a_programming_error_is_not_retried_or_hidden(monkeypatch, waits):
+    with pytest.raises(KeyError):
+        run(monkeypatch, [KeyError("bug")])
+    assert waits == []
 
 
 def test_search_client_created_by_the_agent_is_closed(monkeypatch):
@@ -679,7 +802,7 @@ def test_page_client_given_by_the_caller_is_not_closed(monkeypatch):
 def test_page_client_is_closed_after_an_llm_error(monkeypatch):
     created = ClosableClient()
     monkeypatch.setattr(agent, "create_page_client", lambda: created)
-    monkeypatch.setattr(agent, "call_llm", FakeLLM([LLMError("Gemini API error 500: internal")]))
+    monkeypatch.setattr(agent, "call_llm", FakeLLM([LLMError("Gemini refused the request.", "config", 400)]))
     result = agent.run_agent(CLAIM, llm_client=object(), search_client=object())
     assert result.verdict == "ERROR"
     assert created.closed

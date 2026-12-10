@@ -94,6 +94,7 @@ def format_result(result: CheckResult) -> str:
         lines += [
             "The check failed (ERROR). The agent gave no verdict.",
             f"Reason: {clean(result.error or '')}",
+            f"Kind: {result.error_kind}",
             "",
         ]
         lines += format_steps(result.steps, "Steps done before the error")

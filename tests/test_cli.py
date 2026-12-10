@@ -38,6 +38,7 @@ def error_result(**changes) -> CheckResult:
         "claim": CLAIM,
         "verdict": "ERROR",
         "error": "Search error: HTTP 432",
+        "error_kind": "quota",
         "steps": [
             Step(number=1, action="search", argument="Eiffel Tower", error="search failed: HTTP 432")
         ],
@@ -197,6 +198,16 @@ def test_error_shows_reason_and_steps_but_no_verdict():
     assert "verdict:" not in text
     assert "Quotes" not in text
     assert "Source links" not in text
+
+
+@pytest.mark.parametrize("kind", ["quota", "network", "service", "config", "model"])
+def test_error_kind_is_printed_on_its_own_line_after_the_reason(kind):
+    text = format_result(error_result(error_kind=kind))
+    assert f"Reason: Search error: HTTP 432\nKind: {kind}\n" in text
+
+
+def test_verdict_has_no_kind_line():
+    assert "Kind:" not in format_result(make_result())
 
 
 def test_error_before_any_step():

@@ -17,6 +17,12 @@ MAX_LLM_CALLS = 6  # the last call is reserved for finish
 MAX_SEARCHES = 3
 MAX_PAGES = 6  # read_page attempts; failed attempts count, refusals and repeats do not
 
+# Retries of a failed Gemini or Tavily request (R1). Page reads are not retried.
+MAX_RETRIES = 3  # retries after the first attempt
+RETRY_WAITS_SECONDS = (2, 4, 8)  # wait before retry 1, 2 and 3
+# A service may ask for its own wait. A longer wait than this means no retry.
+MAX_RETRY_WAIT_SECONDS = 60
+
 # Quote check (E3): shorter quotes can be found on almost any page.
 MIN_QUOTE_WORDS = 3
 

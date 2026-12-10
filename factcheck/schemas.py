@@ -3,6 +3,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Verdict = Literal["TRUE", "FALSE", "NOT ENOUGH DATA", "ERROR"]
+# Why a check ended with ERROR. The evaluation (V3) pauses the run on "quota".
+ErrorKind = Literal["quota", "network", "service", "config", "model"]
 
 # A string that is not empty after spaces at both ends are removed.
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -61,14 +63,21 @@ class CheckResult(StrictModel):
     steps: list[Step] = []
     cached: bool = False
     error: str | None = None
+    error_kind: ErrorKind | None = None
 
     @model_validator(mode="after")
     def check_error_matches_verdict(self) -> "CheckResult":
-        """ERROR must explain the failure; a real verdict must not carry an error."""
-        if self.verdict == "ERROR" and not (self.error and self.error.strip()):
-            raise ValueError("an ERROR result needs an error message")
-        if self.verdict != "ERROR" and self.error is not None:
-            raise ValueError(f"a {self.verdict} result must not have an error")
+        """ERROR must explain the failure and give its kind; a real verdict has neither."""
+        if self.verdict == "ERROR":
+            if not (self.error and self.error.strip()):
+                raise ValueError("an ERROR result needs an error message")
+            if self.error_kind is None:
+                raise ValueError("an ERROR result needs an error_kind")
+        else:
+            if self.error is not None:
+                raise ValueError(f"a {self.verdict} result must not have an error")
+            if self.error_kind is not None:
+                raise ValueError(f"a {self.verdict} result must not have an error_kind")
         return self
 
     @property

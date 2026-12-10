@@ -92,13 +92,44 @@ def test_error_verdict_needs_error_message():
 
 
 def test_error_verdict_with_message_is_valid():
-    result = make_result(verdict="ERROR", error="Gemini quota exceeded", quotes=[])
+    result = make_result(verdict="ERROR", error="Gemini quota exceeded", error_kind="quota", quotes=[])
     assert result.error == "Gemini quota exceeded"
+    assert result.error_kind == "quota"
 
 
 def test_real_verdict_with_error_is_rejected():
     with pytest.raises(ValidationError):
         make_result(verdict="TRUE", error="something failed")
+
+
+# --- error_kind ---
+
+
+@pytest.mark.parametrize("kind", ["quota", "network", "service", "config", "model"])
+def test_every_error_kind_is_valid_with_error(kind):
+    assert make_result(verdict="ERROR", error="failed", error_kind=kind).error_kind == kind
+
+
+def test_error_verdict_needs_error_kind():
+    with pytest.raises(ValidationError, match="needs an error_kind"):
+        make_result(verdict="ERROR", error="failed")
+
+
+@pytest.mark.parametrize("verdict", ["TRUE", "FALSE", "NOT ENOUGH DATA"])
+def test_real_verdict_with_error_kind_is_rejected(verdict):
+    with pytest.raises(ValidationError, match="must not have an error_kind"):
+        make_result(verdict=verdict, error_kind="network")
+
+
+def test_unknown_error_kind_is_rejected():
+    with pytest.raises(ValidationError):
+        make_result(verdict="ERROR", error="failed", error_kind="timeout")
+
+
+def test_error_kind_defaults_to_none_and_survives_json():
+    assert make_result().error_kind is None
+    result = make_result(verdict="ERROR", error="failed", error_kind="network", quotes=[])
+    assert CheckResult.model_validate_json(result.model_dump_json()) == result
 
 
 def test_links_are_unique_and_keep_order():

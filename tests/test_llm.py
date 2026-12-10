@@ -1,12 +1,14 @@
 from types import SimpleNamespace
 
 import httpx
+import httpx2
 import pytest
 from google.genai import errors, types
 
 from factcheck import llm
 from factcheck.config import GEMINI_KEY_ENV, LLM_TIMEOUT_SECONDS, MODEL_NAME
 from factcheck.llm import LLMError, Usage, call_llm
+from factcheck.retry import failure_message, with_retries
 
 FAKE_KEY = "fake-key-1234567890"
 
@@ -232,6 +234,187 @@ def test_api_key_never_appears_in_api_error_message():
     with pytest.raises(LLMError) as caught:
         send(FakeClient(error=error))
     assert FAKE_KEY not in str(caught.value)
+
+
+# --- R1: error kinds, daily quota, retry delay ---
+# The 429 bodies below follow google.rpc.Status with QuotaFailure and RetryInfo
+# details. Gemini's documentation does not show a real 429 body (DECISIONS.md, entry 44).
+
+
+def quota_429(quota_id=None, retry_delay=None, body_code=429):
+    details = []
+    if quota_id is not None:
+        details.append(
+            {
+                "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                "violations": [{"quotaMetric": "generate_content_free_tier_requests", "quotaId": quota_id}],
+            }
+        )
+    if retry_delay is not None:
+        details.append({"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": retry_delay})
+    body = {"error": {"code": body_code, "message": "You exceeded your current quota.", "status": "RESOURCE_EXHAUSTED", "details": details}}
+    return errors.ClientError(429, body)
+
+
+def caught_error(error) -> LLMError:
+    with pytest.raises(LLMError) as caught:
+        send(FakeClient(error=error))
+    return caught.value
+
+
+def test_daily_quota_is_not_retryable():
+    error = caught_error(quota_429("GenerateRequestsPerDayPerProjectPerModel-FreeTier", "33s"))
+    assert error.kind == "quota"
+    assert error.retryable is False
+    assert "Gemini daily request quota is used up" in error.message
+    assert "midnight Pacific time" in error.message
+    assert "will not help" in error.message
+    assert "You exceeded your current quota." in error.message
+
+
+def test_daily_quota_code_from_the_api_errors_page_is_not_retryable():
+    body = {"error": {"code": "quota_exceeded", "message": "You have exceeded your daily quota."}}
+    error = caught_error(errors.ClientError(429, body))
+    assert error.kind == "quota"
+    assert error.retryable is False
+
+
+def test_per_minute_limit_is_retryable_with_its_delay():
+    error = caught_error(quota_429("GenerateRequestsPerMinutePerProjectPerModel-FreeTier", "33s"))
+    assert error.kind == "quota"
+    assert error.retryable is True
+    assert error.retry_after == 33.0
+    assert "Gemini rate limit reached (HTTP 429)" in error.message
+    assert "Waiting a minute should help" in error.message
+
+
+@pytest.mark.parametrize(
+    "delay, seconds", [("33.500s", 33.5), ("0s", 0.0), ("120s", 120.0), ("33", None), ("abc", None), ("-5s", None)]
+)
+def test_retry_delay_format(delay, seconds):
+    assert caught_error(quota_429(retry_delay=delay)).retry_after == seconds
+
+
+def test_429_without_details_is_treated_as_a_per_minute_limit():
+    error = caught_error(api_error(errors.ClientError, 429, "rate limit"))
+    assert error.retryable is True
+    assert error.retry_after is None
+
+
+def test_429_with_a_body_that_is_not_a_dict():
+    error = caught_error(errors.ClientError(429, "Too Many Requests"))
+    assert error.kind == "quota"
+    assert error.retryable is True
+
+
+@pytest.mark.parametrize(
+    "error, kind, retryable",
+    [
+        (api_error(errors.ServerError, 500, "internal"), "service", True),
+        (api_error(errors.ServerError, 503, "overloaded"), "service", True),
+        (api_error(errors.ClientError, 408, "timeout"), "service", True),
+        (api_error(errors.ClientError, 400, "API key not valid"), "config", False),
+        (api_error(errors.ClientError, 401, "unauthenticated"), "config", False),
+        (api_error(errors.ClientError, 403, "permission denied"), "config", False),
+        (api_error(errors.ClientError, 404, "model not found"), "config", False),
+    ],
+)
+def test_api_error_kinds(error, kind, retryable):
+    caught = caught_error(error)
+    assert caught.kind == kind
+    assert caught.retryable is retryable
+    assert caught.message.startswith("Gemini ")
+
+
+def test_client_error_says_waiting_will_not_help():
+    message = caught_error(api_error(errors.ClientError, 400, "API key not valid")).message
+    assert "Waiting will not help" in message
+    assert GEMINI_KEY_ENV in message
+
+
+@pytest.mark.parametrize(
+    "error, text",
+    [
+        (httpx.ReadTimeout("timed out"), "did not answer within"),
+        (httpx2.ReadTimeout("timed out"), "did not answer within"),
+        (httpx.ConnectError("refused"), "Could not reach Gemini"),
+        (httpx2.ConnectError("refused"), "Could not reach Gemini"),
+        (httpx2.ProxyError("proxy refused"), "Could not reach Gemini"),
+    ],
+)
+def test_network_errors_of_both_http_libraries(error, text):
+    """google-genai 3.8.0 sends requests with httpx2, whose errors are not httpx errors."""
+    caught = caught_error(error)
+    assert caught.kind == "network"
+    assert caught.retryable is True
+    assert text in caught.message
+    assert "trying again later may help" in caught.message.lower()
+
+
+def test_invalid_model_answer_is_a_model_error():
+    with pytest.raises(LLMError) as caught:
+        send(FakeClient(make_response([])))
+    assert caught.value.kind == "model"
+    assert caught.value.retryable is False
+
+
+def test_missing_key_is_a_config_error(monkeypatch):
+    monkeypatch.delenv(GEMINI_KEY_ENV)
+    with pytest.raises(LLMError) as caught:
+        llm.read_api_key()
+    assert caught.value.kind == "config"
+    assert "Waiting will not help" in caught.value.message
+
+
+class SequenceClient:
+    """Raises the prepared errors in order, then returns the response."""
+
+    def __init__(self, errors_first, response):
+        self.answers = list(errors_first) + [response]
+        self.models = SimpleNamespace(generate_content=self.generate_content)
+
+    def generate_content(self, **kwargs):
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def test_every_attempt_is_counted_in_usage():
+    response = make_response([types.Part.from_text(text="Hi")], 100, 20)
+    client = SequenceClient([httpx2.ConnectError("refused"), api_error(errors.ServerError, 503, "busy")], response)
+    usage = Usage()
+    waits = []
+    result = with_retries(lambda: send(client, usage), sleep=waits.append)
+    assert result.text == "Hi"
+    assert usage == Usage(requests=3, input_tokens=100, output_tokens=20)
+    assert waits == [2, 4]
+
+
+def test_daily_quota_uses_one_request_only():
+    client = SequenceClient([quota_429("GenerateRequestsPerDayPerProjectPerModel-FreeTier")], None)
+    usage = Usage()
+    with pytest.raises(LLMError):
+        with_retries(lambda: send(client, usage), sleep=lambda seconds: None)
+    assert usage.requests == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        quota_429("GenerateRequestsPerDayPerProjectPerModel-FreeTier"),
+        api_error(errors.ClientError, 429, f"limit for key {FAKE_KEY}"),
+        api_error(errors.ServerError, 500, f"failed for {FAKE_KEY}"),
+        api_error(errors.ClientError, 403, f"key {FAKE_KEY} denied"),
+        httpx2.ConnectError(f"https://example.com/?key={FAKE_KEY}"),
+        httpx2.ReadTimeout(f"https://example.com/?key={FAKE_KEY}"),
+    ],
+)
+def test_key_never_appears_in_any_error_message(error):
+    caught = caught_error(error)
+    caught.attempts = 4
+    for text in (caught.message, str(caught), failure_message(caught)):
+        assert FAKE_KEY not in text
 
 
 # --- client creation ---

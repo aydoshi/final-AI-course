@@ -9,7 +9,6 @@ from pydantic import ValidationError
 
 from factcheck.config import MAX_LLM_CALLS, MAX_PAGES, MAX_SEARCHES, PAGE_MAX_CHARS
 from factcheck.llm import (
-    LLMError,
     LLMResponse,
     ToolCall,
     Usage,
@@ -21,7 +20,8 @@ from factcheck.llm import create_client as create_llm_client
 from factcheck.quotes import check_quotes
 from factcheck.reader import REFUSED_NOT_FROM_SEARCH, is_allowed, read_page
 from factcheck.reader import create_client as create_page_client
-from factcheck.schemas import CheckResult, Claim, FinishArgs, Step
+from factcheck.retry import ServiceError, failure_message, with_retries
+from factcheck.schemas import CheckResult, Claim, ErrorKind, FinishArgs, Step
 from factcheck.search import SearchError, SearchResult, SearchUsage, search
 from factcheck.search import create_client as create_search_client
 from factcheck.verdict import apply_verdict_rules
@@ -182,6 +182,7 @@ def run_agent(
     Tavily key in its headers, and every website would receive it.
 
     Raises ValueError for an empty claim. Any LLM or search failure gives an ERROR result.
+    LLM calls and searches are retried (R1); retries use quota but not the agent limits.
     """
     claim_text = Claim(text=claim).text
     if llm_usage is None:
@@ -201,10 +202,8 @@ def run_agent(
         return run_loop(
             state, llm_client, search_client, page_client, llm_usage, search_usage, excluded_domains
         )
-    except LLMError as error:
-        return error_result(state, f"LLM error: {error.message}")
-    except SearchError as error:
-        return error_result(state, f"Search error: {error.message}")
+    except ServiceError as error:  # LLMError or SearchError
+        return error_result(state, failure_message(error), error.kind)
     finally:
         if owns_search_client and search_client is not None:
             search_client.close()
@@ -222,9 +221,12 @@ def run_loop(
     excluded_domains: Sequence[str],
 ) -> CheckResult:
     # A for loop over a fixed range cannot run more than MAX_LLM_CALLS times.
+    # Retries happen inside with_retries, so they do not use a turn here.
     for call_number in range(1, MAX_LLM_CALLS + 1):
         force_tool = "finish" if call_number == MAX_LLM_CALLS else None
-        response = call_llm(llm_client, state.messages, SYSTEM_PROMPT, TOOLS, llm_usage, force_tool)
+        response = with_retries(
+            lambda: call_llm(llm_client, state.messages, SYSTEM_PROMPT, TOOLS, llm_usage, force_tool)
+        )
         # The model's message goes back unchanged (DECISIONS.md, entry 33).
         state.messages.append(response.model_content)
         finish = handle_reply(
@@ -236,7 +238,7 @@ def run_loop(
     message = f"No valid answer from the model: no valid finish within {MAX_LLM_CALLS} LLM calls"
     if state.last_finish_problem is not None:
         message += f" (last rejected finish: {state.last_finish_problem})"
-    return error_result(state, message)
+    return error_result(state, message, "model")
 
 
 def handle_reply(
@@ -302,7 +304,10 @@ def run_search_call(
     search_usage: SearchUsage,
     excluded_domains: Sequence[str],
 ) -> dict[str, Any]:
-    """Run one search. A SearchError is recorded as a step and then raised."""
+    """Run one search, with retries. A SearchError is recorded as a step and then raised.
+
+    The search counts once toward MAX_SEARCHES, however many attempts it needed.
+    """
     query = arguments.get("query")
     if not isinstance(query, str) or not query.strip():
         # Not sent to Tavily, so it does not count toward the search limit.
@@ -316,9 +321,9 @@ def run_search_call(
 
     state.searches_used += 1
     try:
-        results = search(search_client, query, search_usage, excluded_domains)
+        results = with_retries(lambda: search(search_client, query, search_usage, excluded_domains))
     except SearchError as error:
-        add_step(state, "search", query, error=f"search failed: {error.message}")
+        add_step(state, "search", query, error=f"search failed: {failure_message(error)}")
         raise
     state.allowed_urls.update(result.url for result in results)
     add_step(state, "search", query, summary=summarize_results(results))
@@ -452,5 +457,7 @@ def build_result(state: AgentState, finish: FinishArgs) -> CheckResult:
     )
 
 
-def error_result(state: AgentState, message: str) -> CheckResult:
-    return CheckResult(claim=state.claim, verdict="ERROR", error=message, steps=state.steps)
+def error_result(state: AgentState, message: str, kind: ErrorKind) -> CheckResult:
+    return CheckResult(
+        claim=state.claim, verdict="ERROR", error=message, error_kind=kind, steps=state.steps
+    )

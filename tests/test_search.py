@@ -11,6 +11,7 @@ from factcheck.config import (
     TAVILY_KEY_ENV,
     TAVILY_SEARCH_URL,
 )
+from factcheck.retry import failure_message, with_retries
 from factcheck.search import SearchError, SearchUsage, create_client, is_excluded, search
 
 FAKE_KEY = "tvly-fake-key-1234567890"
@@ -267,6 +268,128 @@ def test_network_error_is_retryable():
         run(fake)
 
     assert info.value.retryable is True
+
+
+# --- R1: error kinds, Retry-After, retries ---
+
+
+def caught(fake) -> SearchError:
+    with pytest.raises(SearchError) as info:
+        run(fake)
+    return info.value
+
+
+class SequenceTavily(FakeTavily):
+    """Answers with the prepared (status, headers) pairs in order, then 200 with results."""
+
+    def __init__(self, failures):
+        super().__init__()
+        self.failures = list(failures)
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if self.failures:
+            status, headers = self.failures.pop(0)
+            return httpx.Response(status, headers=headers, json={"detail": {"error": "Rate limited"}})
+        return httpx.Response(200, json=tavily_body([item("https://example.com/a")]))
+
+
+@pytest.mark.parametrize(
+    "status_code, kind",
+    [(429, "quota"), (432, "quota"), (433, "quota"), (400, "config"), (401, "config"),
+     (422, "config"), (500, "service"), (503, "service"), (302, "service")],
+)
+def test_error_kinds(status_code, kind):
+    error = caught(FakeTavily(status_code=status_code, body={"detail": {"error": "Some text"}}))
+    assert error.kind == kind
+    assert error.message.startswith("Tavily ")
+    assert "Some text" in error.message
+
+
+@pytest.mark.parametrize("status_code", [432, 433])
+def test_plan_limit_is_not_retryable_and_says_why(status_code):
+    error = caught(FakeTavily(status_code=status_code, body={"detail": {"error": "This request exceeds your plan's set usage limit."}}))
+    assert error.retryable is False
+    assert "usage limit reached" in error.message
+    assert "Waiting will not help" in error.message
+
+
+def test_429_uses_the_retry_after_header():
+    fake = SequenceTavily([(429, {"Retry-After": "30"})])
+    error = caught(fake)
+    assert error.retryable is True
+    assert error.retry_after == 30.0
+    assert "Waiting a minute should help" in error.message
+
+
+@pytest.mark.parametrize("header", [{}, {"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, {"Retry-After": "-1"}])
+def test_429_without_a_usable_retry_after(header):
+    error = caught(SequenceTavily([(429, header)]))
+    assert error.retryable is True
+    assert error.retry_after is None
+
+
+def test_401_says_check_the_key():
+    error = caught(FakeTavily(status_code=401, body={"detail": {"error": "Unauthorized"}}))
+    assert error.retryable is False
+    assert TAVILY_KEY_ENV in error.message
+    assert "Waiting will not help" in error.message
+
+
+@pytest.mark.parametrize(
+    "error, text",
+    [(httpx.ReadTimeout("timed out"), "Tavily did not answer within"),
+     (httpx.ConnectError("refused"), "Could not reach Tavily")],
+)
+def test_network_errors_are_network_kind(error, text):
+    caught_error = caught(FakeTavily(error=error))
+    assert caught_error.kind == "network"
+    assert text in caught_error.message
+
+
+def test_invalid_response_is_a_service_error():
+    assert caught(FakeTavily(text="<html>oops</html>")).kind == "service"
+
+
+def test_missing_key_is_a_config_error(monkeypatch):
+    monkeypatch.delenv(TAVILY_KEY_ENV)
+    with pytest.raises(SearchError) as info:
+        create_client()
+    assert info.value.kind == "config"
+    assert "Waiting will not help" in info.value.message
+
+
+def test_every_attempt_is_counted_in_usage():
+    fake = SequenceTavily([(429, {"Retry-After": "1"}), (503, {})])
+    usage = SearchUsage()
+    waits = []
+    results = with_retries(lambda: search(fake.client(), "q", usage), sleep=waits.append)
+    assert [result.url for result in results] == ["https://example.com/a"]
+    assert usage.searches == 3
+    assert usage.credits == 1  # only the successful search reported credits
+    assert waits == [1.0, 4]  # Tavily's delay, then our second wait
+
+
+def test_plan_limit_is_sent_only_once():
+    fake = SequenceTavily([(432, {})])
+    usage = SearchUsage()
+    with pytest.raises(SearchError):
+        with_retries(lambda: search(fake.client(), "q", usage), sleep=lambda seconds: None)
+    assert len(fake.requests) == 1
+    assert usage.searches == 1
+
+
+@pytest.mark.parametrize("status_code", [400, 401, 429, 432, 433, 500])
+def test_key_never_appears_in_any_error_message(status_code):
+    error = caught(FakeTavily(status_code=status_code, body={"detail": {"error": f"Key {FAKE_KEY} failed"}}))
+    error.attempts = 4
+    for text in (error.message, str(error), failure_message(error)):
+        assert FAKE_KEY not in text
+
+
+def test_key_never_appears_in_a_network_error():
+    error = caught(FakeTavily(error=httpx.ConnectError(f"Bearer {FAKE_KEY} refused")))
+    assert FAKE_KEY not in failure_message(error)
 
 
 def test_key_is_hidden_in_error_message():

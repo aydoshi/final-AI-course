@@ -207,7 +207,7 @@ Stage A does not start until these are met.
 
 ### Stage R. Reliability
 
-- [ ] **R1. Error handling** (P0, M; depends on: E4)
+- [x] **R1. Error handling** (P0, M; depends on: E4)
   - Retry on rate limits and temporary failures, with a pause
   - Return `ERROR` with a readable reason
 - [ ] **R2. Cache** (P0, M; depends on: E4)

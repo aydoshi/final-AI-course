@@ -14,16 +14,25 @@ from factcheck.config import (
     TAVILY_KEY_ENV,
     TAVILY_SEARCH_URL,
 )
+from factcheck.retry import ServiceError
+from factcheck.schemas import ErrorKind
+
+# Tavily's own codes: 432 is a key or plan limit, 433 the pay-as-you-go limit.
+PLAN_LIMIT_CODES = (432, 433)
 
 
-class SearchError(Exception):
-    """A failed search request. R1 uses `retryable` to decide whether to try again."""
+class SearchError(ServiceError):
+    """A failed Tavily request. The key is removed from the message."""
 
-    def __init__(self, message: str, status_code: int | None = None, retryable: bool = False):
-        self.message = hide_key(message)
-        self.status_code = status_code
-        self.retryable = retryable
-        super().__init__(self.message)
+    def __init__(
+        self,
+        message: str,
+        kind: ErrorKind,
+        status_code: int | None = None,
+        retryable: bool = False,
+        retry_after: float | None = None,
+    ):
+        super().__init__(hide_key(message), kind, status_code, retryable, retry_after)
 
 
 class SearchResult(BaseModel):
@@ -50,7 +59,11 @@ def hide_key(text: str) -> str:
 def read_api_key() -> str:
     key = os.environ.get(TAVILY_KEY_ENV, "").strip()
     if not key:
-        raise SearchError(f"{TAVILY_KEY_ENV} is not set")
+        raise SearchError(
+            f"Tavily API key is missing: {TAVILY_KEY_ENV} is not set. "
+            "Add it to the .env file. Waiting will not help.",
+            "config",
+        )
     return key
 
 
@@ -83,8 +96,15 @@ def is_excluded(url: str, excluded_domains: Sequence[str]) -> bool:
     return False
 
 
+def retry_after_seconds(response: httpx.Response) -> float | None:
+    """Seconds from the Retry-After header. Tavily documents it as a number of
+    seconds; any other form gives None, and our own waits are used."""
+    value = response.headers.get("Retry-After", "").strip()
+    return float(value) if value.isdigit() else None
+
+
 def error_from_response(response: httpx.Response) -> SearchError:
-    """Keep Tavily's own error text, so we can tell a rate limit from a used-up plan."""
+    """The status code decides the kind; Tavily's own text is kept for the reader."""
     try:
         detail = response.json().get("detail")
     except (ValueError, AttributeError):
@@ -96,15 +116,45 @@ def error_from_response(response: httpx.Response) -> SearchError:
     else:
         text = response.text[:300]
     code = response.status_code
-    retryable = code == 429 or code >= 500
-    return SearchError(f"Tavily API error {code}: {text}", code, retryable)
+    api_text = f"Tavily's message: {text}"
+    if code == 429:
+        return SearchError(
+            f"Tavily rate limit reached (HTTP 429). Waiting a minute should help. {api_text}",
+            "quota",
+            code,
+            retryable=True,
+            retry_after=retry_after_seconds(response),
+        )
+    if code in PLAN_LIMIT_CODES:
+        return SearchError(
+            f"Tavily usage limit reached (HTTP {code}): the plan, key or pay-as-you-go limit "
+            f"is used up. Waiting will not help until the limit renews. {api_text}",
+            "quota",
+            code,
+        )
+    if code >= 500:
+        return SearchError(
+            f"Tavily service failed (HTTP {code}). This is usually temporary; "
+            f"trying again later may help. {api_text}",
+            "service",
+            code,
+            retryable=True,
+        )
+    if 400 <= code < 500:
+        return SearchError(
+            f"Tavily refused the request (HTTP {code}). Check {TAVILY_KEY_ENV} and the "
+            f"search settings in config.py. Waiting will not help. {api_text}",
+            "config",
+            code,
+        )
+    return SearchError(f"Tavily sent an unexpected answer (HTTP {code}). {api_text}", "service", code)
 
 
 def parse_results(data: dict[str, Any]) -> list[SearchResult]:
     """Turn Tavily's results into SearchResult objects. Results without a URL are skipped."""
     items = data.get("results")
     if not isinstance(items, list):
-        raise SearchError("Invalid Tavily response: no results list")
+        raise SearchError("Invalid Tavily response: no results list", "service")
     results = []
     for item in items:
         if not isinstance(item, dict):
@@ -137,25 +187,36 @@ def search(
     usage: SearchUsage,
     excluded_domains: Sequence[str] = (),
 ) -> list[SearchResult]:
-    """Run one Tavily search. Raises SearchError on any failure."""
+    """Run one Tavily search, with no retry. Raises SearchError on any failure."""
     body = build_request_body(query, excluded_domains)
     # Counted before sending: a failed request may also use quota.
     usage.searches += 1
     try:
         response = client.post(TAVILY_SEARCH_URL, json=body)
+    # A timeout is also a TransportError, so it is caught first.
     except httpx.TimeoutException as error:
-        raise SearchError(f"Tavily request timed out: {error}", retryable=True) from error
+        raise SearchError(
+            f"Tavily did not answer within {SEARCH_TIMEOUT_SECONDS} seconds "
+            f"(timed out: {error}). Trying again later may help.",
+            "network",
+            retryable=True,
+        ) from error
     except httpx.TransportError as error:
-        raise SearchError(f"Network error: {error}", retryable=True) from error
+        raise SearchError(
+            f"Could not reach Tavily: network error ({error}). Check the internet connection "
+            "and proxy settings; trying again later may help.",
+            "network",
+            retryable=True,
+        ) from error
 
     if response.status_code != 200:
         raise error_from_response(response)
     try:
         data = response.json()
     except ValueError as error:
-        raise SearchError("Invalid Tavily response: not JSON") from error
+        raise SearchError("Invalid Tavily response: not JSON", "service") from error
     if not isinstance(data, dict):
-        raise SearchError("Invalid Tavily response: not a JSON object")
+        raise SearchError("Invalid Tavily response: not a JSON object", "service")
 
     count_credits(data, usage)
     results = parse_results(data)

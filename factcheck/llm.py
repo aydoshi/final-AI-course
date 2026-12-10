@@ -1,23 +1,36 @@
 import os
+import re
 from typing import Any
 
 import httpx
+# google-genai 3.8.0 sends requests with httpx2, a fork of httpx that it requires.
+# Its exceptions are not httpx exceptions, so both are caught (DECISIONS.md, entry 44).
+import httpx2
 from dotenv import load_dotenv
 from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel, ConfigDict
 
 from factcheck.config import GEMINI_KEY_ENV, LLM_TIMEOUT_SECONDS, MODEL_NAME
+from factcheck.retry import ServiceError
+from factcheck.schemas import ErrorKind
+
+# A protobuf Duration in JSON, as in RetryInfo.retryDelay: "33s" or "33.500s".
+DURATION = re.compile(r"(\d+(?:\.\d+)?)s")
 
 
-class LLMError(Exception):
-    """A failed LLM request. R1 uses `retryable` to decide whether to try again."""
+class LLMError(ServiceError):
+    """A failed Gemini request or an invalid answer. The key is removed from the message."""
 
-    def __init__(self, message: str, status_code: int | None = None, retryable: bool = False):
-        self.message = hide_key(message)
-        self.status_code = status_code
-        self.retryable = retryable
-        super().__init__(self.message)
+    def __init__(
+        self,
+        message: str,
+        kind: ErrorKind,
+        status_code: int | None = None,
+        retryable: bool = False,
+        retry_after: float | None = None,
+    ):
+        super().__init__(hide_key(message), kind, status_code, retryable, retry_after)
 
 
 class ToolCall(BaseModel):
@@ -54,7 +67,11 @@ def hide_key(text: str) -> str:
 def read_api_key() -> str:
     key = os.environ.get(GEMINI_KEY_ENV, "").strip()
     if not key:
-        raise LLMError(f"{GEMINI_KEY_ENV} is not set")
+        raise LLMError(
+            f"Gemini API key is missing: {GEMINI_KEY_ENV} is not set. "
+            "Add it to the .env file. Waiting will not help.",
+            "config",
+        )
     return key
 
 
@@ -98,15 +115,92 @@ def build_config(
     )
 
 
+def error_body(error: errors.APIError) -> dict[str, Any]:
+    """The "error" object of the response body, or {} if there is none."""
+    body = error.details
+    if isinstance(body, dict) and isinstance(body.get("error"), dict):
+        return body["error"]
+    return {}
+
+
+def detail_items(body: dict[str, Any], type_name: str) -> list[dict[str, Any]]:
+    """The entries of body["details"] of one type, such as google.rpc.RetryInfo."""
+    items = body.get("details")
+    if not isinstance(items, list):
+        return []
+    return [
+        item
+        for item in items
+        if isinstance(item, dict) and str(item.get("@type", "")).endswith(type_name)
+    ]
+
+
+def is_daily_quota(body: dict[str, Any]) -> bool:
+    """True if the body says that a daily quota is used up (DECISIONS.md, entry 44).
+
+    Gemini's documentation does not describe the 429 body of generateContent, so
+    we look for two signs, and treat any other 429 as a per-minute limit.
+    """
+    if body.get("code") == "quota_exceeded":  # the code in AI Studio's API errors page
+        return True
+    for failure in detail_items(body, "google.rpc.QuotaFailure"):
+        violations = failure.get("violations")
+        for violation in violations if isinstance(violations, list) else []:
+            if isinstance(violation, dict) and "PerDay" in str(violation.get("quotaId", "")):
+                return True
+    return False
+
+
+def retry_delay(body: dict[str, Any]) -> float | None:
+    """Seconds from google.rpc.RetryInfo.retryDelay, or None if there is no valid one."""
+    for info in detail_items(body, "google.rpc.RetryInfo"):
+        match = DURATION.fullmatch(str(info.get("retryDelay", "")))
+        if match:
+            return float(match.group(1))
+    return None
+
+
 def error_from_api(error: errors.APIError) -> LLMError:
-    """Keep the API's own text, so R1 can tell a per-minute limit from a daily quota stop."""
-    retryable = error.code == 429 or isinstance(error, errors.ServerError)
-    return LLMError(f"Gemini API error {error.code}: {error}", error.code, retryable)
+    code = error.code
+    api_text = f"Gemini's message: {error.message or error}"
+    body = error_body(error)
+    if code == 429 and is_daily_quota(body):
+        return LLMError(
+            "Gemini daily request quota is used up (HTTP 429). It resets at midnight "
+            f"Pacific time; waiting a few minutes will not help. {api_text}",
+            "quota",
+            code,
+        )
+    if code == 429:
+        return LLMError(
+            "Gemini rate limit reached (HTTP 429), probably the per-minute limit. "
+            f"Waiting a minute should help. {api_text}",
+            "quota",
+            code,
+            retryable=True,
+            retry_after=retry_delay(body),
+        )
+    if isinstance(error, errors.ServerError) or code == 408:
+        return LLMError(
+            f"Gemini service failed (HTTP {code}). This is usually temporary; "
+            f"trying again later may help. {api_text}",
+            "service",
+            code,
+            retryable=True,
+        )
+    if isinstance(error, errors.ClientError):
+        return LLMError(
+            f"Gemini refused the request (HTTP {code}). Check {GEMINI_KEY_ENV} and the "
+            f"model name in config.py. Waiting will not help. {api_text}",
+            "config",
+            code,
+        )
+    return LLMError(f"Gemini API error (HTTP {code}). {api_text}", "service", code)
 
 
 def parse_response(response: Any) -> LLMResponse:
     if not response.candidates or response.candidates[0].content is None:
-        raise LLMError("No valid answer from the model: the response has no content")
+        raise LLMError("No valid answer from the model: the response has no content", "model")
     content = response.candidates[0].content
     parts = content.parts or []
     tool_calls = [
@@ -116,7 +210,7 @@ def parse_response(response: Any) -> LLMResponse:
     ]
     text = "".join(part.text for part in parts if part.text and not part.thought)
     if not tool_calls and not text:
-        raise LLMError("No valid answer from the model: no text and no tool call")
+        raise LLMError("No valid answer from the model: no text and no tool call", "model")
 
     usage = response.usage_metadata
     input_tokens = (usage.prompt_token_count or 0) if usage else 0
@@ -141,7 +235,7 @@ def call_llm(
     usage: Usage,
     force_tool: str | None = None,
 ) -> LLMResponse:
-    """Send one request. Raises LLMError on any failure."""
+    """Send one request, with no retry. Raises LLMError on any failure."""
     config = build_config(system_prompt, tools, force_tool)
     # Counted before sending: a failed request also uses quota.
     usage.requests += 1
@@ -151,10 +245,21 @@ def call_llm(
         )
     except errors.APIError as error:
         raise error_from_api(error) from error
-    except httpx.TimeoutException as error:
-        raise LLMError(f"Gemini request timed out: {error}", retryable=True) from error
-    except httpx.TransportError as error:
-        raise LLMError(f"Network error: {error}", retryable=True) from error
+    # A timeout is also a TransportError, so it is caught first.
+    except (httpx.TimeoutException, httpx2.TimeoutException) as error:
+        raise LLMError(
+            f"Gemini did not answer within {LLM_TIMEOUT_SECONDS} seconds (timed out: {error}). "
+            "Trying again later may help.",
+            "network",
+            retryable=True,
+        ) from error
+    except (httpx.TransportError, httpx2.TransportError) as error:
+        raise LLMError(
+            f"Could not reach Gemini: network error ({error}). Check the internet connection "
+            "and proxy settings; trying again later may help.",
+            "network",
+            retryable=True,
+        ) from error
 
     result = parse_response(response)
     usage.input_tokens += result.input_tokens
