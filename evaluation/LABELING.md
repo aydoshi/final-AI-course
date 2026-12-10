@@ -48,7 +48,8 @@ A claim is fresh (`fresh = yes`) when its event happened after the knowledge
 cutoff of the model the agent uses.
 
 - Model: Gemini 3.5 Flash-Lite (DECISIONS.md, entries 28 and 30).
-- Knowledge cutoff: **TODO**. It is not recorded in DECISIONS.md yet.
+- Knowledge cutoff: **March 2026** (DECISIONS.md, entry 46).
+- Rule: fresh = `event_date` after March 2026, that is 2026-04-01 or later.
 
 `event_date` is the date of the event in the claim, as `YYYY-MM-DD`.
 
