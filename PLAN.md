@@ -252,7 +252,7 @@ The page only displays what `run_agent` returns. It contains no agent logic.
 - [ ] **V2. Independent labels** (P0, M; depends on: V1)
   - Both team members label every claim separately
   - Replace claims we disagree on, and report how many there were
-- [ ] **V3. Evaluation script** (P0, M; depends on: R3)
+- [x] **V3. Evaluation script** (P0, M; depends on: R3)
   - Run any system on a claim file, save each result, resume after a stop
   - Exclude fact-checking sites from search, so the agent cannot copy a published verdict
   - Use a separate cache, and record time and requests from the uncached run
