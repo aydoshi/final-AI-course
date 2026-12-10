@@ -34,6 +34,9 @@ PAGE_MAX_REDIRECTS = 5
 # An honest User-Agent with contact information (Wikimedia asks bots for it). Not a browser.
 READER_USER_AGENT = "FactCheck/0.1 (https://github.com/aydoshi/final-AI-course; student fact-checking project)"
 
+# Longest claim the Streamlit page accepts (U1). Not part of the cache fingerprint.
+MAX_CLAIM_CHARS = 500
+
 # Cache (R2). run_agent uses this folder unless it is given another one or None.
 CACHE_DIR = ".cache"
 # Raise by one when code changes what is saved, or how a check is made in a file
