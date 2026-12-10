@@ -214,7 +214,7 @@ Stage A does not start until these are met.
   - Save search results, pages and finished checks on disk
   - Mark cached results as cached
   - Ignore a finished check if the prompt, model or limits have changed
-- [ ] **R3. Development run** (P0, M; depends on: R1, R2)
+- [x] **R3. Development run** (P0, M; depends on: R1, R2)
   - Write 10 development claims, separate from the test set
   - Run them and fix crashes
 
