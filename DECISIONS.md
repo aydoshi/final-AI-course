@@ -479,3 +479,56 @@ Reasons come from those files, the proposal, the course requirements or our plan
   - A text answer can fail to follow the format; that is an `ERROR`, retried once by the evaluation and then counted as wrong.
   - The baselines were not run with real Gemini or Tavily calls in this task. Every test uses fakes; the first real run needs our approval because it uses quota.
   - Covered by tests in `tests/test_baselines.py`.
+
+### 52. Prompt tuning (V7)
+
+- **Decision:** We keep the new prompt and close V7, although the runs show no measured improvement. Only `factcheck/agent.py` changed; `verdict.py`, the quote check, the limits and `config.py` did not.
+  - Seven general rules were added to `SYSTEM_PROMPT`, each for a failure seen in the R3 run (entry 47):
+    1. Today's date is given in the first message; an event dated before today is in the past, not in the future (failure: the model called a past date a future date).
+    2. Search snippets are never enough for `TRUE` or `FALSE`: open at least one page with `read_page` first, and read a page instead of finishing if none was read and turns are left (failure: finish from snippets with no page read).
+    3. Before finish, check that the quotes state each date, number, name and place of the claim; a source that says a fact is unknown, uncertain, disputed or only estimated does not support `TRUE` (failure: a quote saying the fact is unknown used as support for `TRUE`).
+    4. Set the stance by what the quote says, not by the verdict you want; if the quotes do not match the verdict, change the verdict (same failure).
+    5. Prefer official bodies and organizers, established encyclopedias, news agencies and major newspapers (failure: weak sources).
+    6. Avoid rankings, betting, trivia and quiz sites, content farms, aggregators and AI-generated encyclopedias; if only such sites were found, search once more (same failure).
+    7. Quote only pages for which `read_page` returned text in this check; a URL seen only in search results, or a page that failed to load, cannot be quoted (failure: a quote from a page the agent never opened).
+  - The first user message is now `Claim to check: <claim>` and, on the next line, `Today's date: YYYY-MM-DD`. The date comes from `today()` in `agent.py`, which returns `date.today()`: the clock of the computer that runs the check, in local time.
+  - The date is in the first message, not in `SYSTEM_PROMPT`, because `SYSTEM_PROMPT` is part of the check fingerprint (entry 45): with the date in it, every cached check would miss the next day.
+  - A test in `tests/test_agent.py` fails if `SYSTEM_PROMPT` contains a word of 5 or more letters or a number from the claims in `evaluation/dev_claims.csv`. It allows two words, `final` and `people`, which were in the prompt before V7 ("your final answer", "written by unknown people"), the list numbers 1 to 5, and the limits filled in from `config.py` (6 is both a limit and a day in a dev claim).
+- **Reason:** `PLAN.md` V7, using only the 10 development claims. Each rule had to answer a failure we saw; no rule may name a person, number or topic of a dev claim.
+- **How the rounds were run:** `python -m evaluation.run_eval run` with `evaluation/dev_claims.csv` as both claims and labels file, so `FACT_CHECK_DOMAINS` were excluded (entry 48). Each round had its own run id and so its own empty cache (`dev-v7-r0`, `dev-v7-r1`, `dev-v7-r2`), and the results are uncached. Round 0 used the old prompt, so the baseline was measured in the same way as the new prompt; R3 used `cli.py` with no excluded domains and is a reference only. Rounds 1 and 2 used the same new prompt, as a repeat. Our rule: a claim counts as improved only if it is improved in both rounds 1 and 2 against round 0, and a lost match counts as a regression only if it is lost in both. All runs were on 2026-12-11. The run folders are ignored by git (`.gitignore`: `evaluation/results/dev-v7-*/`).
+- **Results** (NED = `NOT ENOUGH DATA`; quotes = found on the page / given):
+
+  | Claim | Label | Round 0 | Round 1 | Round 2 | Quotes r0 / r1 / r2 |
+  |---|---|---|---|---|---|
+  | dev-01 | TRUE | TRUE | TRUE | TRUE | 1/1, 1/1, 1/2 |
+  | dev-02 | TRUE | TRUE | TRUE | NED | 1/1, 1/1, 0/1 |
+  | dev-03 | TRUE | TRUE | TRUE | TRUE | 1/1, 1/1, 1/1 |
+  | dev-04 | TRUE | NED | TRUE | NED | 0/2, 1/2, 0/2 |
+  | dev-05 | FALSE | NED | NED | NED | 0/1, 0/2, 0/1 |
+  | dev-06 | FALSE | FALSE | FALSE | FALSE | 1/1, 1/1, 1/1 |
+  | dev-07 | FALSE | FALSE | FALSE | FALSE | 1/1, 2/2, 2/2 |
+  | dev-08 | NED | TRUE | TRUE | TRUE | 1/1, 1/1, 1/1 |
+  | dev-09 | NED | NED | NED | NED | 0/0, 0/0, 0/0 |
+  | dev-10 | NED | NED | NED | NED | 0/0, 0/0, 0/1 |
+  | **Matches** | | **7 of 10** | **8 of 10** | **6 of 10** | |
+  | **Gemini requests** | | 38 | 40 | 42 | |
+  | **Tavily credits** | | 16 | 18 | 19 | |
+
+  - V7 used 120 Gemini requests and 53 Tavily credits in total.
+  - In round 2, dev-10 matched its label only after a downgrade: the model proposed `FALSE` with a quote from a page that failed to load, and the verdict rules changed it to `NOT ENOUGH DATA`.
+- **Conclusion:** No claim improved in both rounds 1 and 2 (dev-04 improved in round 1 only), and no loss repeated in both (dev-02 was lost in round 2 only). On 10 claims the variation between runs is larger than any effect of the prompt, so we cannot claim that the prompt improved the agent. We also saw no repeated regression.
+- **Errors that remain:**
+  - Today's date not always respected: dev-09 in round 2 ("future dates are not tracked").
+  - Quotes from pages the agent never opened: dev-04 (nypost.com, round 2; olympics.com, round 0).
+  - Quotes written from memory or paraphrased: dev-05 in all three rounds (for example "During extra time, Ferran Torres scored…", where the page says "…extra time, during which Ferran Torres scored…"); dev-02 in round 2 ("European Free Trade Association", where the page says "European Free Trade Area"; the page text was the same in all three rounds).
+  - A page that failed to load was quoted: dev-10 in round 2 (HTTP 429).
+  - Uncertainty wording taken as support for `TRUE`: dev-08 in all three rounds ("it is believed he was born on or near…", "by historians' best reckoning").
+  - Weak sources: dev-06 in all three rounds (intouchmagazines.com as the only page read, while better sources were in the results).
+- **Consequences:**
+  - The quote check and the verdict rules caught the quotes written from memory, the quotes from pages never opened and the quote from the failed page, and lowered those verdicts to `NOT ENOUGH DATA`. A wrong answer was turned into a missing answer, not into a wrong `TRUE` or `FALSE`. This also cost correct answers: the model's proposed verdict was right in dev-04 (rounds 0 and 2), dev-05 (all three rounds) and dev-02 (round 2).
+  - The model ignores part of the prompt rules, for example rule 7 in dev-04 and dev-10 and the uncertainty rule in dev-08.
+  - Round 3 was not run. Under our rule one round cannot show an improvement, and the model already ignores part of the rules, so another wording would not be measurable with the budget left.
+  - The fingerprint includes the text of `agent.py` (entry 45), so all 12 checks cached before V7 in `.cache/checks` are no longer found: the 10 dev claims, "The Eiffel Tower was completed in 1889." and "Stephen Curry is the NBA GOAT". Searches and pages are still reused. The demo claims must be run again at the end (D5).
+  - Cost of the date decision: a cached check keeps the result made with the date of the day it was run, and the date is not part of the fingerprint.
+  - Suggestion for V9, not a decision: a single run is noisy, so consider running the agent twice on the frozen test set if the request budget allows.
+  - Covered by tests in `tests/test_agent.py`: the new rules are in the prompt; the prompt has no word or number from the dev claims; the first message has the date; the fingerprint does not depend on the date; `today()` uses the computer clock.

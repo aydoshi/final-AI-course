@@ -264,7 +264,7 @@ The page only displays what `run_agent` returns. It contains no agent logic.
 - [ ] **V6. Larger test set** (P1, L; depends on: V2)
   - Add 21 claims, for a total of 51: 17 per verdict, at least 17 about recent events
   - Label them in the same way as V2
-- [ ] **V7. Prompt tuning** (P1, M; depends on: V3)
+- [x] **V7. Prompt tuning** (P1, M; depends on: V3)
   - Done before the freeze, using only the 10 development claims
 - [ ] **V8. Freeze** (P0, S; depends on: V2, V3, V4)
   - Finish or cut V5, V6 and V7 first

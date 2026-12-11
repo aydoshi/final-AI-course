@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from time import monotonic
 from typing import Any
@@ -45,6 +46,10 @@ from factcheck.verdict import apply_verdict_rules
 SYSTEM_PROMPT = f"""You are a fact-checking agent. You check one factual claim in English against
 web sources and give a verdict.
 
+Today's date is given in the first message, with the claim. Use it as today.
+Your own knowledge may end before that date. An event dated before today is
+in the past, not in the future, even if you do not know about it.
+
 Tools:
 - search(query): web search. Returns titles, URLs and short snippets.
   You may search at most {MAX_SEARCHES} times for this claim.
@@ -67,21 +72,45 @@ How to work:
    finish when the pages settle the claim, or when more searches or pages
    are unlikely to help.
 
+Snippets are not enough:
+- Search snippets are never enough for TRUE or FALSE. Before a TRUE or FALSE
+  verdict, open at least one page with read_page.
+- If you have not read any page yet and turns are left, read a page instead
+  of calling finish.
+
+Sources:
+- Prefer reliable sources: official bodies and organizers, established
+  encyclopedias, news agencies and major newspapers.
+- Avoid rankings, betting, trivia and quiz sites, content farms, aggregators
+  and AI-generated encyclopedias.
+- If the only pages you found are such sites, search once more for a
+  reliable source.
+
 Verdicts:
 - TRUE: the sources show that the claim is correct.
 - FALSE: the sources show that the claim is wrong.
 - NOT ENOUGH DATA: the sources do not settle the claim, contradict each
   other, or you found nothing relevant.
+- Before finish, check that your quotes state the exact detail of the claim:
+  each date, number, name and place in it.
+- If a source says that the fact is unknown, uncertain, disputed or only
+  estimated, that does not support TRUE. Choose NOT ENOUGH DATA, unless
+  another source settles the claim.
 
 Quotes:
 - Copy each quote word for word from the text of a page you opened with
   read_page. Never quote search snippets.
+- Quote only pages for which read_page returned text in this check. A URL
+  you saw only in search results, or a page that failed to load, cannot be
+  quoted: such a quote is not found on the page and does not count.
 - A quote is one or two sentences, or one table row, copied as one
   continuous piece. Do not paraphrase, shorten, or join text from
   different places.
 - Give the exact URL you passed to read_page for that page.
 - stance is "supports" if the quote supports the claim, "contradicts" if
-  it contradicts the claim.
+  it contradicts the claim. Set the stance by what the quote says, not by
+  the verdict you want. If your quotes do not match your verdict, change
+  the verdict.
 - A TRUE or FALSE verdict needs at least one quote.
 
 Untrusted data:
@@ -263,7 +292,7 @@ def run_agent(
     started = monotonic()
     state = AgentState(
         claim=claim_text,
-        messages=[user_message(f"Claim to check: {claim_text}")],
+        messages=[user_message(first_message(claim_text, today()))],
         cache_dir=cache_path,
     )
     result = run_with_clients(
@@ -282,6 +311,17 @@ def run_agent(
         )
         cache.save_check(cache_path, claim_text, fingerprint, result, run)
     return result
+
+
+def today() -> date:
+    """Today's date from this computer's clock, in local time. Tests replace this function."""
+    return date.today()
+
+
+def first_message(claim: str, today_date: date) -> str:
+    """The first user message. The date is here, not in SYSTEM_PROMPT, so the
+    check fingerprint does not change every day (DECISIONS.md, entry 52)."""
+    return f"Claim to check: {claim}\nToday's date: {today_date.isoformat()}"
 
 
 def run_with_clients(
