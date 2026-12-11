@@ -257,9 +257,9 @@ The page only displays what `run_agent` returns. It contains no agent logic.
   - Exclude fact-checking sites from search, so the agent cannot copy a published verdict
   - Use a separate cache, and record time and requests from the uncached run
   - Compute all metrics
-- [ ] **V4. Baseline without search** (P0, S; depends on: V3)
+- [x] **V4. Baseline without search** (P0, S; depends on: V3)
   - Same model, one call, no tools
-- [ ] **V5. Baseline with one search** (P1, S; depends on: V3)
+- [x] **V5. Baseline with one search** (P1, S; depends on: V3)
   - Same model, one search, one call
 - [ ] **V6. Larger test set** (P1, L; depends on: V2)
   - Add 21 claims, for a total of 51: 17 per verdict, at least 17 about recent events

@@ -12,10 +12,16 @@ from typing import Any
 
 from pydantic import model_validator
 
+from evaluation.baselines import (
+    NOSEARCH_SYSTEM,
+    SEARCH_SYSTEM,
+    baseline_fingerprint,
+    run_baseline,
+)
 from factcheck import cache
 from factcheck.agent import check_fingerprint, run_agent
 from factcheck.llm import Usage
-from factcheck.schemas import ErrorKind, Quote, StrictModel, Verdict
+from factcheck.schemas import CheckResult, ErrorKind, Quote, StrictModel, Verdict
 from factcheck.search import SearchUsage
 
 # Fact-checking sites are excluded from search in every evaluation run, so a
@@ -86,9 +92,48 @@ def agent_system(claim: str, cache_dir: Path) -> SystemOutput:
         search_usage=search_usage,
         cache_dir=cache_dir,
     )
+    fingerprint = check_fingerprint(FACT_CHECK_DOMAINS)
+    return to_output(result, cache_dir, fingerprint, started, llm_usage, search_usage)
+
+
+def baseline_nosearch_system(claim: str, cache_dir: Path) -> SystemOutput:
+    """V4: one model call, no tools, no search."""
+    return baseline_system(claim, cache_dir, use_search=False)
+
+
+def baseline_search_system(claim: str, cache_dir: Path) -> SystemOutput:
+    """V5: one search with fact-checking sites excluded, then one model call."""
+    return baseline_system(claim, cache_dir, use_search=True)
+
+
+def baseline_system(claim: str, cache_dir: Path, use_search: bool) -> SystemOutput:
+    llm_usage = Usage()
+    search_usage = SearchUsage()
+    started = monotonic()
+    result = run_baseline(
+        claim,
+        use_search,
+        excluded_domains=FACT_CHECK_DOMAINS,
+        llm_usage=llm_usage,
+        search_usage=search_usage,
+        cache_dir=cache_dir,
+    )
+    fingerprint = baseline_fingerprint(use_search, FACT_CHECK_DOMAINS)
+    return to_output(result, cache_dir, fingerprint, started, llm_usage, search_usage)
+
+
+def to_output(
+    result: CheckResult,
+    cache_dir: Path,
+    fingerprint: str,
+    started: float,
+    llm_usage: Usage,
+    search_usage: SearchUsage,
+) -> SystemOutput:
+    """A system's CheckResult and the cost of this run, as a SystemOutput."""
     if result.cached:
         # A cached result sent no request; report the cost of the run that made it.
-        cost = cached_cost(cache_dir, result.claim)
+        cost = cached_cost(cache_dir, result.claim, fingerprint)
     else:
         cost = RunCost(
             seconds=round(monotonic() - started, 1),
@@ -110,8 +155,8 @@ def agent_system(claim: str, cache_dir: Path) -> SystemOutput:
     )
 
 
-def cached_cost(cache_dir: Path, claim: str) -> RunCost | None:
-    entry = cache.load_check(Path(cache_dir), claim, check_fingerprint(FACT_CHECK_DOMAINS))
+def cached_cost(cache_dir: Path, claim: str, fingerprint: str) -> RunCost | None:
+    entry = cache.load_check(Path(cache_dir), claim, fingerprint)
     if entry is None:
         return None
     run = entry.run
@@ -125,4 +170,8 @@ def cached_cost(cache_dir: Path, claim: str) -> RunCost | None:
     )
 
 
-SYSTEMS: dict[str, System] = {"agent": agent_system}
+SYSTEMS: dict[str, System] = {
+    "agent": agent_system,
+    NOSEARCH_SYSTEM: baseline_nosearch_system,
+    SEARCH_SYSTEM: baseline_search_system,
+}
