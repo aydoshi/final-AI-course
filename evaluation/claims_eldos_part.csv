@@ -1,0 +1,16 @@
+id,claim,fresh,event_date,added_by,notes
+E01,"Alexander Zverev won the 2026 US Open men's singles final on September 13, 2026.",yes,2026-09-13,eldos,Grand Slam tennis championship results
+E02,"LeBron James became the NBA's all-time regular-season scoring leader on February 7, 2023.",no,2023-02-07,eldos,NBA career scoring milestone
+E03,"Kimi Antonelli won the 2026 Formula One World Drivers' Championship driving for Ferrari.",yes,2026-12-06,eldos,Formula One World Championship standings
+E04,"The Burj Khalifa in Dubai officially opened on January 4, 2011.",no,2010-01-04,eldos,Skyscraper architecture and opening history
+E05,"Anthropic released its Claude Fable 5.2 language model on November 9, 2026.",yes,2026-11-09,eldos,Large language model release timeline
+E06,"Apple released the first-generation iPhone for retail sale in the United States on June 29, 2007.",no,2007-06-29,eldos,Consumer smartphone product history
+E07,"The European Central Bank raised its deposit facility rate to 2.50 percent on September 10, 2026.",yes,2026-09-10,eldos,Eurozone monetary policy decisions
+E08,"The price of Bitcoin fell below 40,000 US dollars on December 5, 2026.",yes,2026-12-05,eldos,Cryptocurrency market price movements
+E09,"The People's Party won the most seats in Spain's general election on November 29, 2026.",yes,2026-11-29,eldos,European parliamentary election results
+E10,"Nursultan Nazarbayev signed the decree declaring Akmola the capital of Kazakhstan on October 20, 1998.",no,1997-10-20,eldos,Kazakhstan administrative capital relocation
+E11,"Japan signed the formal Instrument of Surrender aboard the USS Missouri on August 15, 1945.",no,1945-09-02,eldos,Twentieth-century military history
+E12,"In an internal employee survey conducted in October 2026, 62 percent of staff at The Coca-Cola Company opposed full-time return-to-office mandates.",yes,2026-10-15,eldos,Corporate workplace policy surveys
+E13,"As of December 1, 2026, Lake Baikal had a maximum measured depth of 1,642 meters.",no,2026-12-01,eldos,Physical geography and limnology
+E14,"Alexander Fleming discovered penicillin at St Mary's Hospital in London on September 3, 1928.",no,1928-09-03,eldos,History of microbiology and antibiotics
+E15,"In an unpublished 2024 preclinical trial, a CRISPR-based gene therapy candidate achieved an 84 percent editing efficiency rate in human hepatocytes.",no,2024-11-15,eldos,Molecular biology and gene editing research
