@@ -532,3 +532,17 @@ Reasons come from those files, the proposal, the course requirements or our plan
   - Cost of the date decision: a cached check keeps the result made with the date of the day it was run, and the date is not part of the fingerprint.
   - Suggestion for V9, not a decision: a single run is noisy, so consider running the agent twice on the frozen test set if the request budget allows.
   - Covered by tests in `tests/test_agent.py`: the new rules are in the prompt; the prompt has no word or number from the dev claims; the first message has the date; the fingerprint does not depend on the date; `today()` uses the computer clock.
+
+### 53. Today's date in the baselines' first message (V4, V5 follow-up)
+
+- **Decision:** Both baselines now send the same first message as the agent: `Claim to check: <claim>` and, on the next line, `Today's date: YYYY-MM-DD`. baseline-search adds the search results after these two lines, as before. The system prompts `NOSEARCH_PROMPT` and `SEARCH_PROMPT` did not change.
+  - `evaluation/baselines.py` imports `today` and `first_message` from `factcheck.agent` instead of copying them, so the format of the first message lives in one place. `factcheck/`, `cli.py` and `app.py` did not change.
+  - `factcheck/agent.py` is added to the baselines' `FINGERPRINT_SOURCES`.
+- **Reason:** Since V7 the agent gets today's date (entry 52), and the baselines did not. The comparison in V9 should differ only in the agent loop, not in what the model knows about today.
+- **Why agent.py is in the baseline fingerprint:** The first message of a baseline now comes from `agent.first_message`. Without `agent.py` in the fingerprint, a later change to that format would leave old baseline checks in the cache, and they would be returned silently although the request is no longer the same. We prefer a cache reset to a stale result.
+- **Consequences:**
+  - Any edit to `factcheck/agent.py`, even a comment, now also makes cached baseline checks miss, not only cached agent checks. Searches are still reused through the search cache, so a rerun of baseline-search costs Gemini requests but no new Tavily credits for searches already cached. After the freeze (V8) `agent.py` does not change, so this matters only before it.
+  - The edit to `evaluation/baselines.py` changes the baseline fingerprint as well. No baseline check was lost: the baselines have not been run with real calls yet (entry 51).
+  - The date itself is not part of the baseline fingerprint, as for the agent. A cached baseline check keeps the result made with the date of the day it was run (same cost as in entry 52).
+  - Covered by tests in `tests/test_baselines.py`: both baselines put the date into the first message exactly as `first_message` does (fixed date, fake model); a cached baseline check is found on another day; `agent.py` is in the baseline fingerprint sources.
+- **Checked:** with fakes only, no Gemini or Tavily request.

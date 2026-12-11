@@ -2,6 +2,7 @@
 
 import csv
 import json
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,8 +18,8 @@ from evaluation.baselines import (
     run_baseline,
 )
 from evaluation.systems import FACT_CHECK_DOMAINS, SYSTEMS, baseline_nosearch_system, baseline_search_system
-from factcheck import retry
-from factcheck.agent import check_fingerprint
+from factcheck import agent, retry
+from factcheck.agent import check_fingerprint, first_message
 from factcheck.search import SearchError, SearchResult
 
 CLAIM = "The James Webb Space Telescope was launched on 25 December 2021."
@@ -242,6 +243,40 @@ def test_retry_after_a_model_error_reuses_the_cached_search(fakes, tmp_path):
     assert (first.verdict, second.verdict) == ("ERROR", "FALSE")
     assert len(search.calls) == 1
     assert second.steps[0].summary.endswith("(from cache)")
+
+
+# --- today's date in the first message ---
+
+
+@pytest.mark.parametrize("use_search", [False, True])
+def test_first_message_has_todays_date_like_the_agent(fakes, monkeypatch, use_search):
+    model, _ = fakes("VERDICT: TRUE")
+    monkeypatch.setattr(baselines, "today", lambda: date(2031, 5, 17))
+
+    run_baseline(CLAIM, use_search)
+
+    sent = model.requests[0]["contents"][0].parts[0].text
+    assert sent.startswith(first_message(CLAIM, date(2031, 5, 17)))
+    assert "Today's date: 2031-05-17" in sent
+
+
+@pytest.mark.parametrize("use_search", [False, True])
+def test_cached_baseline_is_found_on_another_day(fakes, tmp_path, monkeypatch, use_search):
+    """The date is not part of the fingerprint, as for the agent (DECISIONS.md, entry 52)."""
+    model, _ = fakes("VERDICT: TRUE")  # only one answer is prepared
+    monkeypatch.setattr(baselines, "today", lambda: date(2031, 5, 17))
+    run_baseline(CLAIM, use_search, cache_dir=tmp_path)
+    monkeypatch.setattr(baselines, "today", lambda: date(2031, 5, 18))
+
+    second = run_baseline(CLAIM, use_search, cache_dir=tmp_path)
+
+    assert second.cached is True
+    assert len(model.requests) == 1
+
+
+def test_agent_source_is_part_of_the_baseline_fingerprint():
+    """The first message comes from agent.py, so a change there must reset the baseline cache."""
+    assert Path(agent.__file__).resolve() in [path.resolve() for path in baselines.FINGERPRINT_SOURCES]
 
 
 # --- cache ---

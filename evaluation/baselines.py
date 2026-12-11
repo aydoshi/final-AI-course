@@ -23,7 +23,7 @@ import httpx2
 from google.genai import errors, types
 
 from factcheck import cache
-from factcheck.agent import summarize_results
+from factcheck.agent import first_message, summarize_results, today
 from factcheck.config import (
     CACHE_VERSION,
     LLM_TIMEOUT_SECONDS,
@@ -84,8 +84,10 @@ VERDICT_LINE = re.compile(r"VERDICT\s*:\s*(TRUE|FALSE|NOT ENOUGH DATA)", re.IGNO
 NO_RESULTS_TEXT = "The search returned no results."
 FROM_CACHE = " (from cache)"
 # Code that decides a baseline check. Its text is part of the fingerprint.
+# agent.py is here because the first message comes from agent.first_message (DECISIONS.md, entry 53).
 FINGERPRINT_SOURCES = [
     Path(__file__),
+    Path(__file__).parent.parent / "factcheck" / "agent.py",
     Path(__file__).parent.parent / "factcheck" / "llm.py",
     Path(__file__).parent.parent / "factcheck" / "search.py",
 ]
@@ -235,7 +237,9 @@ def run_baseline(
         # Created first: a missing Gemini key must not cost a Tavily credit.
         client = create_llm_client() if llm_client is None else llm_client
         system_prompt = NOSEARCH_PROMPT
-        text = f"Claim to check: {claim_text}"
+        # The same first message as the agent's, with today's date (DECISIONS.md, entry 53).
+        # The date is not part of the fingerprint, as for the agent.
+        text = first_message(claim_text, today())
         if use_search:
             system_prompt = SEARCH_PROMPT
             results, step = run_search(
