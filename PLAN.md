@@ -230,9 +230,9 @@ Stage A does not start until these are met.
 - [x] **U1. Streamlit page** (P1, M; depends on: R1, R2)
   - Claim input, verdict and short explanation
   - Supporting and contradicting quotes with links
-- [ ] **U2. Agent steps** (P1, S; depends on: U1)
+- [x] **U2. Agent steps** (P1, S; depends on: U1)
   - List the searches and opened pages
-- [ ] **U3. Visual polish** (P2, S; depends on: U2)
+- [x] **U3. Visual polish** (P2, S; depends on: U2)
 
 The page only displays what `run_agent` returns. It contains no agent logic.
 
