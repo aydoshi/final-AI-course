@@ -12,10 +12,17 @@ from urllib.parse import urlparse
 
 import streamlit as st
 
-from cli import QUOTE_CHECK_NOTE, QUOTES_TITLE, WAIT_MESSAGE, clean, downgrade_reason
+from cli import (
+    QUOTE_CHECK_NOTE,
+    QUOTES_TITLE,
+    WAIT_MESSAGE,
+    clean,
+    downgrade_reason,
+    format_step,
+)
 from factcheck.agent import run_agent
 from factcheck.config import CACHE_DIR, MAX_CLAIM_CHARS
-from factcheck.schemas import CheckResult, Quote
+from factcheck.schemas import CheckResult, Quote, Step
 
 PRIVACY_NOTE = (
     "Your claim is sent to Google Gemini and Tavily (free tier). "
@@ -93,10 +100,24 @@ def show_cached_notice(result: CheckResult) -> None:
     st.info(message)
 
 
+def show_steps(steps: list[Step], title: str) -> None:
+    """The searches and page reads, one plain-text line each, as the CLI prints them.
+
+    Queries and URLs are untrusted, so they go only into st.text, never into a link.
+    """
+    if not steps:
+        st.markdown(f"**{title}: none**")
+        return
+    st.markdown(f"**{title} ({len(steps)})**")
+    for step in steps:
+        st.text(format_step(step).strip())
+
+
 def show_error(result: CheckResult) -> None:
     st.error(f"{ERROR_TITLE} {ERROR_HINTS[result.error_kind]}")
     st.text(f"Kind: {result.error_kind}")
     st.text(f"Reason: {clean(result.error or '')}")
+    show_steps(result.steps, "Steps done before the error")
 
 
 def show_verdict(result: CheckResult) -> None:
@@ -122,6 +143,8 @@ def show_verdict(result: CheckResult) -> None:
     st.markdown(f"**Source links ({len(result.links)})**")
     for number, url in enumerate(result.links, start=1):
         show_link(url, key=f"source-link-{number}")
+
+    show_steps(result.steps, "Steps")
 
 
 def show_result(result: CheckResult) -> None:

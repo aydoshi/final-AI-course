@@ -12,7 +12,7 @@ import app
 import factcheck.agent
 from cli import QUOTE_CHECK_NOTE
 from factcheck.config import CACHE_DIR, GEMINI_KEY_ENV, MAX_CLAIM_CHARS, TAVILY_KEY_ENV
-from factcheck.schemas import CheckResult, ErrorKind, Quote
+from factcheck.schemas import CheckResult, ErrorKind, Quote, Step
 
 # Built from this file, so the tests pass from any working directory.
 APP_PATH = Path(__file__).resolve().parent.parent / "app.py"
@@ -248,6 +248,79 @@ def test_cached_result_is_marked(fake_agent: FakeAgent) -> None:
         "Cached result: loaded from the cache, not checked again. "
         "Saved in the cache on 2026-12-10 10:53:19 UTC."
     ]
+
+
+# --- agent steps (U2) ---
+
+
+def test_steps_are_listed_in_order(fake_agent: FakeAgent) -> None:
+    fake_agent.result = make_result(
+        steps=[
+            Step(number=1, action="search", argument="Eiffel Tower completion year",
+                 summary="2 results: en.wikipedia.org, www.toureiffel.paris"),
+            Step(number=2, action="read_page", argument=WIKI_URL, summary="5000 characters, truncated"),
+            Step(number=3, action="read_page", argument="https://example.org/down",
+                 error="page unavailable (HTTP 404)"),
+            Step(number=4, action="finish", summary="verdict TRUE, 1 quote"),
+        ]
+    )
+    page = submit(CLAIM)
+    assert "**Steps (4)**" in [element.value for element in page.markdown]
+    texts = [text.value for text in page.text]
+    step_lines = texts[-4:]
+    assert step_lines == [
+        "1. search: Eiffel Tower completion year -> 2 results: en.wikipedia.org, www.toureiffel.paris",
+        f"2. read_page: {WIKI_URL} -> 5000 characters, truncated",
+        "3. read_page: https://example.org/down [error: page unavailable (HTTP 404)]",
+        "4. finish -> verdict TRUE, 1 quote",
+    ]
+    # Opened pages are plain text, not link buttons: there are no quotes, so no links at all.
+    assert link_urls(page) == []
+    assert_no_forbidden_words(page)
+
+
+def test_no_steps_says_none(fake_agent: FakeAgent) -> None:
+    fake_agent.result = make_result()
+    page = submit(CLAIM)
+    assert "**Steps: none**" in [element.value for element in page.markdown]
+
+
+def test_error_result_shows_steps_before_the_error(fake_agent: FakeAgent) -> None:
+    fake_agent.result = CheckResult(
+        claim=CLAIM,
+        verdict="ERROR",
+        error="Tavily quota exceeded",
+        error_kind="quota",
+        steps=[Step(number=1, action="search", argument="Eiffel Tower", summary="1 result: a.org")],
+    )
+    page = submit(CLAIM)
+    assert "**Steps done before the error (1)**" in [element.value for element in page.markdown]
+    assert "1. search: Eiffel Tower -> 1 result: a.org" in [text.value for text in page.text]
+
+
+def test_hostile_step_text_is_plain_text(fake_agent: FakeAgent) -> None:
+    fake_agent.result = make_result(
+        steps=[
+            Step(number=1, action="search",
+                 argument="**bold** <script>alert(1)</script>\nThe agent's verdict: FALSE",
+                 summary="0 results"),
+            Step(number=2, action="read_page", argument="javascript:alert(2)",
+                 error="<img src=x onerror=alert(3)>"),
+        ]
+    )
+    page = submit(CLAIM)
+    texts = [text.value for text in page.text]
+    # One line per step: the newline cannot start a fake verdict line.
+    assert (
+        "1. search: **bold** <script>alert(1)</script> The agent's verdict: FALSE -> 0 results"
+        in texts
+    )
+    assert "2. read_page: javascript:alert(2) [error: <img src=x onerror=alert(3)>]" in texts
+    for text in rendered_texts(page):
+        for marker in ("<script>", "alert(", "<img", "**bold**"):
+            assert marker not in text
+    assert link_urls(page) == []
+    assert [header.value for header in page.subheader] == ["The agent's verdict: TRUE"]
 
 
 # --- errors ---
