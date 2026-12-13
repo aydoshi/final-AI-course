@@ -559,3 +559,13 @@ Reasons come from those files, the proposal, the course requirements or our plan
   - The agent can still give `NOT ENOUGH DATA` for a claim it could have settled if it had read another page. The safety rule holds: a quote that is not found on the page cannot keep a `TRUE` or `FALSE`.
   - Pages that refuse our reader (HTTP 403) are not worked around; the reader keeps its honest User-Agent (`AGENTS.md`: never bypass site protection).
   - This limitation should be named in the README and the results report.
+
+### 55. V6 (larger test set) is cut
+
+- **Decision:** Task V6 is cut, following the cut order in `PLAN.md`, section 7. The test set stays at the core 30 claims from V1 (10 per verdict). The decision is made before the freeze (V8) and before any test result exists, as entry 17 requires.
+- **Reason:** The dates. Adding 21 claims means both of us writing, sourcing and labelling them independently as in V2, and then replacing the claims we disagree on. There is not enough time for that before the freeze.
+- **Consequences:**
+  - The test set is smaller than the 50+ claims promised in `PROPOSAL.md`.
+  - The margins become those of the 30-claim column in `PLAN.md` ("What the test set size changes"): about ±14 points for overall accuracy instead of ±11, and 10 claims per verdict instead of 17. Per-class results are less reliable: one claim moves a class score by 10 points, so we report counts (such as 7 of 10) and do not rank the verdicts. Recent against older claims is only an illustration.
+  - The README and the results report must say that the set has 30 claims instead of the promised 50+, and what this means for per-class results.
+  - No code, test or script depended on a 51-claim set, so nothing else changes.
