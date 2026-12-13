@@ -4,7 +4,8 @@ It only calls run_agent and shows the result. It contains no agent logic.
 
 Text from web pages and from the model (claim, explanation, quotes, URLs, error
 messages) is shown only with st.text, which renders neither markdown nor HTML.
-Markdown elements get only our own fixed text.
+Markdown elements (including alert boxes and expander labels) get only our own
+fixed text and Literal values from the schema, such as the verdict and the stance.
 """
 
 import traceback
@@ -14,7 +15,6 @@ import streamlit as st
 
 from cli import (
     QUOTE_CHECK_NOTE,
-    QUOTES_TITLE,
     WAIT_MESSAGE,
     clean,
     downgrade_reason,
@@ -30,6 +30,15 @@ PRIVACY_NOTE = (
 )
 FOUND_STATUS = "Quote found on the page"
 NOT_FOUND_STATUS = "Quote NOT found on the page"
+SUPPORT_TITLE = "Quotes the agent used as support"
+AGAINST_TITLE = "Quotes the agent used against the claim"
+# Each verdict gets its own colour and icon. ERROR is red like FALSE, but has another icon and text.
+VERDICT_STYLES = {
+    "TRUE": (st.success, ":material/check_circle:"),
+    "FALSE": (st.error, ":material/cancel:"),
+    "NOT ENOUGH DATA": (st.warning, ":material/help:"),
+}
+ERROR_ICON = ":material/error:"
 ERROR_TITLE = "The check failed (ERROR). The agent gave no verdict."
 # One hint for every ErrorKind in schemas.py; a test fails if a kind has none.
 ERROR_HINTS = {
@@ -83,14 +92,38 @@ def show_link(url: str, key: str) -> None:
 
 def show_quote(number: int, quote: Quote) -> None:
     with st.container(border=True):
-        st.text(f'{number}. "{clean(quote.text)}"')
-        st.text(f"Stance: {clean(quote.stance)}")
-        show_link(quote.url, key=f"quote-link-{number}")
+        # stance is a Literal ("supports" or "contradicts"), so markdown is safe here.
+        st.markdown(f"**Quote {number}** · {quote.stance}")
         # Statuses are alert boxes, so a quote shown with st.text cannot look like one.
         if quote.found_on_page:
             st.info(FOUND_STATUS)
         else:
             st.warning(NOT_FOUND_STATUS)
+        st.text(f'"{clean(quote.text)}"')
+        show_link(quote.url, key=f"quote-link-{number}")
+
+
+def show_quote_group(title: str, numbered: list[tuple[int, Quote]]) -> None:
+    st.markdown(f"**{title} ({len(numbered)})**")
+    for number, quote in numbered:
+        show_quote(number, quote)
+
+
+def show_quotes(quotes: list[Quote]) -> None:
+    """Quotes split by stance. Numbers follow the agent's order, so link keys stay unique."""
+    numbered = list(enumerate(quotes, start=1))
+    show_quote_group(SUPPORT_TITLE, [(n, q) for n, q in numbered if q.stance == "supports"])
+    show_quote_group(AGAINST_TITLE, [(n, q) for n, q in numbered if q.stance == "contradicts"])
+    st.caption(QUOTE_CHECK_NOTE)
+
+
+def show_source_links(links: list[str]) -> None:
+    st.markdown(f"**Source links ({len(links)})**")
+    if not links:
+        return
+    with st.container(border=True):
+        for number, url in enumerate(links, start=1):
+            show_link(url, key=f"source-link-{number}")
 
 
 def show_cached_notice(result: CheckResult) -> None:
@@ -100,29 +133,32 @@ def show_cached_notice(result: CheckResult) -> None:
     st.info(message)
 
 
-def show_steps(steps: list[Step], title: str) -> None:
-    """The searches and page reads, one plain-text line each, as the CLI prints them.
+def show_steps(steps: list[Step], title: str, expanded: bool) -> None:
+    """The searches and page reads in a collapsible section, one plain-text line each.
 
-    Queries and URLs are untrusted, so they go only into st.text, never into a link.
+    Queries and URLs are untrusted, so they go only into st.text, never into a link
+    or the expander label.
     """
     if not steps:
         st.markdown(f"**{title}: none**")
         return
-    st.markdown(f"**{title} ({len(steps)})**")
-    for step in steps:
-        st.text(format_step(step).strip())
+    with st.expander(f"{title} ({len(steps)})", expanded=expanded):
+        for step in steps:
+            st.text(format_step(step).strip())
 
 
 def show_error(result: CheckResult) -> None:
-    st.error(f"{ERROR_TITLE} {ERROR_HINTS[result.error_kind]}")
+    st.error(f"{ERROR_TITLE} {ERROR_HINTS[result.error_kind]}", icon=ERROR_ICON)
     st.text(f"Kind: {result.error_kind}")
     st.text(f"Reason: {clean(result.error or '')}")
-    show_steps(result.steps, "Steps done before the error")
+    # Open by default: after a failure the steps show how far the agent got.
+    show_steps(result.steps, "Agent steps done before the error", expanded=True)
 
 
 def show_verdict(result: CheckResult) -> None:
     # verdict and proposed_verdict are Literal values from the schema, not free text.
-    st.subheader(f"The agent's verdict: {result.verdict}")
+    show_box, icon = VERDICT_STYLES[result.verdict]
+    show_box(f"The agent's verdict: {result.verdict}", icon=icon)
     explanation_title = "Explanation"
     proposed = result.proposed_verdict
     if proposed is not None and proposed != result.verdict:
@@ -135,16 +171,9 @@ def show_verdict(result: CheckResult) -> None:
     st.markdown(f"**{explanation_title}**")
     st.text(clean(result.explanation, keep_newlines=True) or "(none)")
 
-    st.markdown(f"**{QUOTES_TITLE} ({len(result.quotes)})**")
-    for number, quote in enumerate(result.quotes, start=1):
-        show_quote(number, quote)
-    st.caption(QUOTE_CHECK_NOTE)
-
-    st.markdown(f"**Source links ({len(result.links)})**")
-    for number, url in enumerate(result.links, start=1):
-        show_link(url, key=f"source-link-{number}")
-
-    show_steps(result.steps, "Steps")
+    show_quotes(result.quotes)
+    show_source_links(result.links)
+    show_steps(result.steps, "Agent steps", expanded=False)
 
 
 def show_result(result: CheckResult) -> None:

@@ -1,4 +1,4 @@
-"""Tests of the Streamlit page (U1). run_agent is always a fake: no network, no keys."""
+"""Tests of the Streamlit page (U1-U3). run_agent is always a fake: no network, no keys."""
 
 import os
 from datetime import datetime, timezone
@@ -79,12 +79,13 @@ def shown_texts(page: AppTest) -> list[str]:
         + list(page.markdown)
         + list(page.caption)
         + list(page.text)
+        + list(page.success)
         + list(page.info)
         + list(page.warning)
         + list(page.error)
         + list(page.link_button)
     )
-    return [str(element.value) for element in elements]
+    return [str(element.value) for element in elements] + expander_labels(page)
 
 
 def rendered_texts(page: AppTest) -> list[str]:
@@ -94,12 +95,28 @@ def rendered_texts(page: AppTest) -> list[str]:
         + list(page.subheader)
         + list(page.markdown)
         + list(page.caption)
+        + list(page.success)
         + list(page.info)
         + list(page.warning)
         + list(page.error)
         + list(page.link_button)
     )
-    return [str(element.value) for element in elements]
+    return [str(element.value) for element in elements] + expander_labels(page)
+
+
+def expander_labels(page: AppTest) -> list[str]:
+    """Expander labels render markdown too."""
+    return [expander.label for expander in page.expander]
+
+
+def verdict_boxes(page: AppTest) -> list[tuple[str, str, str]]:
+    """(colour, text, icon) of every alert box that shows a verdict."""
+    boxes = []
+    for kind in ("success", "warning", "error"):
+        for box in getattr(page, kind):
+            if box.value.startswith("The agent's verdict:"):
+                boxes.append((kind, box.value, box.proto.icon))
+    return boxes
 
 
 def link_urls(page: AppTest) -> list[str]:
@@ -178,10 +195,13 @@ def test_true_with_found_and_not_found_quotes(fake_agent: FakeAgent) -> None:
         ],
     )
     page = submit(CLAIM)
-    assert [header.value for header in page.subheader] == ["The agent's verdict: TRUE"]
+    assert verdict_boxes(page) == [("success", "The agent's verdict: TRUE", ":material/check_circle:")]
     texts = [text.value for text in page.text]
-    assert '1. "Completed 31 March 1889"' in texts
-    assert "Stance: supports" in texts
+    assert '"Completed 31 March 1889"' in texts
+    markdown = [element.value for element in page.markdown]
+    assert "**Quote 1** · supports" in markdown
+    assert f"**{app.SUPPORT_TITLE} (2)**" in markdown
+    assert f"**{app.AGAINST_TITLE} (0)**" in markdown
     assert f"URL: {WIKI_URL}" in texts
     assert [info.value for info in page.info] == [app.FOUND_STATUS]
     assert [warning.value for warning in page.warning] == [app.NOT_FOUND_STATUS]
@@ -201,8 +221,11 @@ def test_false_with_contradicting_quote(fake_agent: FakeAgent) -> None:
         ],
     )
     page = submit("The Eiffel Tower was completed in 1890.")
-    assert [header.value for header in page.subheader] == ["The agent's verdict: FALSE"]
-    assert "Stance: contradicts" in [text.value for text in page.text]
+    assert verdict_boxes(page) == [("error", "The agent's verdict: FALSE", ":material/cancel:")]
+    markdown = [element.value for element in page.markdown]
+    assert f"**{app.SUPPORT_TITLE} (0)**" in markdown
+    assert f"**{app.AGAINST_TITLE} (1)**" in markdown
+    assert "**Quote 1** · contradicts" in markdown
     assert link_urls(page) == [WIKI_URL, WIKI_URL]
     assert_no_forbidden_words(page)
 
@@ -215,7 +238,9 @@ def test_not_enough_data_after_downgrade(fake_agent: FakeAgent) -> None:
         quotes=[Quote(text="Some invented quote here", url=WIKI_URL, stance="supports")],
     )
     page = submit(CLAIM)
-    assert [header.value for header in page.subheader] == ["The agent's verdict: NOT ENOUGH DATA"]
+    assert verdict_boxes(page) == [
+        ("warning", "The agent's verdict: NOT ENOUGH DATA", ":material/help:")
+    ]
     warnings = [warning.value for warning in page.warning]
     assert any(
         "The model proposed TRUE; the verdict rules changed it to NOT ENOUGH DATA." in warning
@@ -234,7 +259,8 @@ def test_not_enough_data_without_quotes(fake_agent: FakeAgent) -> None:
     )
     page = submit(CLAIM)
     markdown = [element.value for element in page.markdown]
-    assert "**Quotes the agent used (0)**" in markdown
+    assert f"**{app.SUPPORT_TITLE} (0)**" in markdown
+    assert f"**{app.AGAINST_TITLE} (0)**" in markdown
     assert "**Source links (0)**" in markdown
     assert link_urls(page) == []
 
@@ -250,7 +276,44 @@ def test_cached_result_is_marked(fake_agent: FakeAgent) -> None:
     ]
 
 
-# --- agent steps (U2) ---
+@pytest.mark.parametrize(
+    ("verdict", "colour", "icon"),
+    [
+        ("TRUE", "success", ":material/check_circle:"),
+        ("FALSE", "error", ":material/cancel:"),
+        ("NOT ENOUGH DATA", "warning", ":material/help:"),
+    ],
+)
+def test_each_verdict_has_its_own_style(
+    fake_agent: FakeAgent, verdict: str, colour: str, icon: str
+) -> None:
+    fake_agent.result = make_result(verdict=verdict, proposed_verdict=verdict)
+    page = submit(CLAIM)
+    assert verdict_boxes(page) == [(colour, f"The agent's verdict: {verdict}", icon)]
+    assert list(page.subheader) == []
+
+
+def test_notes_stay_outside_the_steps_section(fake_agent: FakeAgent) -> None:
+    fake_agent.result = make_result(
+        verdict="NOT ENOUGH DATA",
+        proposed_verdict="TRUE",
+        cached=True,
+        steps=[Step(number=1, action="search", argument="Eiffel Tower", summary="1 result: a.org")],
+    )
+    page = submit(CLAIM)
+    steps_section = page.expander[0]
+    assert list(steps_section.warning) == []
+    assert list(steps_section.caption) == []
+    assert list(steps_section.info) == []
+    # Still on the page, outside the expander.
+    assert any("the verdict rules changed it" in w.value for w in page.warning)
+    captions = [caption.value for caption in page.caption]
+    assert QUOTE_CHECK_NOTE in captions
+    assert app.PRIVACY_NOTE in captions
+    assert any(info.value.startswith("Cached result") for info in page.info)
+
+
+# --- agent steps (U2, U3) ---
 
 
 def test_steps_are_listed_in_order(fake_agent: FakeAgent) -> None:
@@ -265,9 +328,11 @@ def test_steps_are_listed_in_order(fake_agent: FakeAgent) -> None:
         ]
     )
     page = submit(CLAIM)
-    assert "**Steps (4)**" in [element.value for element in page.markdown]
-    texts = [text.value for text in page.text]
-    step_lines = texts[-4:]
+    assert len(page.expander) == 1
+    steps_section = page.expander[0]
+    assert steps_section.label == "Agent steps (4)"
+    assert steps_section.proto.expanded is False  # collapsed for a normal verdict
+    step_lines = [text.value for text in steps_section.text]
     assert step_lines == [
         "1. search: Eiffel Tower completion year -> 2 results: en.wikipedia.org, www.toureiffel.paris",
         f"2. read_page: {WIKI_URL} -> 5000 characters, truncated",
@@ -282,7 +347,8 @@ def test_steps_are_listed_in_order(fake_agent: FakeAgent) -> None:
 def test_no_steps_says_none(fake_agent: FakeAgent) -> None:
     fake_agent.result = make_result()
     page = submit(CLAIM)
-    assert "**Steps: none**" in [element.value for element in page.markdown]
+    assert "**Agent steps: none**" in [element.value for element in page.markdown]
+    assert list(page.expander) == []
 
 
 def test_error_result_shows_steps_before_the_error(fake_agent: FakeAgent) -> None:
@@ -294,8 +360,13 @@ def test_error_result_shows_steps_before_the_error(fake_agent: FakeAgent) -> Non
         steps=[Step(number=1, action="search", argument="Eiffel Tower", summary="1 result: a.org")],
     )
     page = submit(CLAIM)
-    assert "**Steps done before the error (1)**" in [element.value for element in page.markdown]
-    assert "1. search: Eiffel Tower -> 1 result: a.org" in [text.value for text in page.text]
+    assert len(page.expander) == 1
+    steps_section = page.expander[0]
+    assert steps_section.label == "Agent steps done before the error (1)"
+    assert steps_section.proto.expanded is True  # open after a failure
+    assert [text.value for text in steps_section.text] == [
+        "1. search: Eiffel Tower -> 1 result: a.org"
+    ]
 
 
 def test_hostile_step_text_is_plain_text(fake_agent: FakeAgent) -> None:
@@ -320,7 +391,7 @@ def test_hostile_step_text_is_plain_text(fake_agent: FakeAgent) -> None:
         for marker in ("<script>", "alert(", "<img", "**bold**"):
             assert marker not in text
     assert link_urls(page) == []
-    assert [header.value for header in page.subheader] == ["The agent's verdict: TRUE"]
+    assert verdict_boxes(page) == [("success", "The agent's verdict: TRUE", ":material/check_circle:")]
 
 
 # --- errors ---
@@ -337,10 +408,12 @@ def test_error_result_shows_kind_and_hint(fake_agent: FakeAgent, kind: str) -> N
     )
     page = submit(CLAIM)
     assert [error.value for error in page.error] == [f"{app.ERROR_TITLE} {app.ERROR_HINTS[kind]}"]
+    assert page.error[0].proto.icon == app.ERROR_ICON
     texts = [text.value for text in page.text]
     assert f"Kind: {kind}" in texts
     assert "Reason: Could not reach Gemini: network error" in texts
-    assert list(page.subheader) == []  # no verdict for a technical failure
+    assert verdict_boxes(page) == []  # no verdict for a technical failure
+    assert list(page.success) == []
     assert_no_forbidden_words(page)
 
 
@@ -375,7 +448,7 @@ def test_hostile_text_is_shown_as_plain_text(fake_agent: FakeAgent) -> None:
     texts = [text.value for text in page.text]
     # The quote is on one line, inside one plain-text element, with its markup as it was.
     assert (
-        '1. "**bold** <script>alert(1)</script> [click](javascript:alert(2)) '
+        '"**bold** <script>alert(1)</script> [click](javascript:alert(2)) '
         'Quote found on the page"' in texts
     )
     assert "Claim: <b>claim</b> **x**" in texts
