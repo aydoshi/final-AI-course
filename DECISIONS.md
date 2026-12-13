@@ -546,3 +546,16 @@ Reasons come from those files, the proposal, the course requirements or our plan
   - The date itself is not part of the baseline fingerprint, as for the agent. A cached baseline check keeps the result made with the date of the day it was run (same cost as in entry 52).
   - Covered by tests in `tests/test_baselines.py`: both baselines put the date into the first message exactly as `first_message` does (fixed date, fake model); a cached baseline check is found on another day; `agent.py` is in the baseline fingerprint sources.
 - **Checked:** with fakes only, no Gemini or Tavily request.
+
+### 54. Finish with a quote from a page that was not read (known limitation)
+
+- **What was seen:** In a manual run on 2026-12-13 of "The Eiffel Tower was completed in 1889.", the steps were: search, search, `read_page` (HTTP 403), search, `read_page` (HTTP 403), finish. Both page reads failed, and the agent finished with `TRUE` and one quote from a page it had not read. The quote check marked the quote as not found on the page, and the verdict rules changed `TRUE` to `NOT ENOUGH DATA`. It is the same failure as entry 52 lists for dev-04 and dev-10.
+- **Why it can happen:** A finish is accepted when its arguments match `FinishArgs`; the code does not check at that point that a quote's URL was read. Rule 7 of the prompt (entry 52) asks the model to quote only pages that returned text, but the model can ignore it. The quote check and the verdict rules run after finish, in `build_result`, so such a quote can only lower the verdict, never raise it. The step list does not show which LLM call each step came from, so we cannot tell whether the finish was on the last call, where finish is forced, or whether turns were still left. At that point 3 of 3 searches and 2 of 6 page attempts were used.
+- **Decision:** Keep the agent unchanged and record this as a known limitation. No change to `factcheck/`, the prompt or the limits.
+- **Options considered:**
+  - A prompt-only change, for example asking the model to read another URL after a failed page before a `TRUE` or `FALSE`. Rejected: the prompt already has similar rules that the model ignored, so there is no guarantee it would help.
+  - Rejecting such a finish in code, so the model must read another page first. Rejected: it does not help when this happens on the last LLM call, where finish must be accepted, and otherwise it costs one LLM call out of six.
+- **Consequences:**
+  - The agent can still give `NOT ENOUGH DATA` for a claim it could have settled if it had read another page. The safety rule holds: a quote that is not found on the page cannot keep a `TRUE` or `FALSE`.
+  - Pages that refuse our reader (HTTP 403) are not worked around; the reader keeps its honest User-Agent (`AGENTS.md`: never bypass site protection).
+  - This limitation should be named in the README and the results report.
