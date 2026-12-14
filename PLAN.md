@@ -245,11 +245,11 @@ The page only displays what `run_agent` returns. It contains no agent logic.
 
 ### Stage V. Evaluation
 
-- [ ] **V1. Core test set** (P0, L; depends on: F1)
+- [x] **V1. Core test set** (P0, L; depends on: F1)
   - Write the labelling rules
   - Collect 30 claims: 10 per verdict, at least 10 about recent events
   - Store the label, date and source of each claim
-- [ ] **V2. Independent labels** (P0, M; depends on: V1)
+- [x] **V2. Independent labels** (P0, M; depends on: V1)
   - Both team members label every claim separately
   - Replace claims we disagree on, and report how many there were
 - [x] **V3. Evaluation script** (P0, M; depends on: R3)
