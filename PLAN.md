@@ -266,7 +266,7 @@ The page only displays what `run_agent` returns. It contains no agent logic.
   - Label them in the same way as V2
 - [x] **V7. Prompt tuning** (P1, M; depends on: V3)
   - Done before the freeze, using only the 10 development claims
-- [ ] **V8. Freeze** (P0, S; depends on: V2, V3, V4)
+- [x] **V8. Freeze** (P0, S; depends on: V2, V3, V4)
   - Finish or cut V5, V6 and V7 first
   - Fix the agent code, prompt, limits and test set
 - [ ] **V9. Final run** (P0, M; depends on: V8)
