@@ -569,3 +569,13 @@ Reasons come from those files, the proposal, the course requirements or our plan
   - The margins become those of the 30-claim column in `PLAN.md` ("What the test set size changes"): about ±14 points for overall accuracy instead of ±11, and 10 claims per verdict instead of 17. Per-class results are less reliable: one claim moves a class score by 10 points, so we report counts (such as 7 of 10) and do not rank the verdicts. Recent against older claims is only an illustration.
   - The README and the results report must say that the set has 30 claims instead of the promised 50+, and what this means for per-class results.
   - No code, test or script depended on a 51-claim set, so nothing else changes.
+
+### 56. Test set balance changed from 10/10/10 to 12/12/6
+
+- **Decision:** The 30-claim test set has 12 `TRUE`, 12 `FALSE` and 6 `NOT ENOUGH DATA` claims instead of 10 per verdict. This updates entry 55, which said "10 per verdict". The decision is made before the freeze (V8) and before any test result exists, as entry 17 requires.
+- **What happened:** After the independent labelling (V2), we agreed on 27 of 30 labels (90%, Cohen's kappa 0.84). We replaced T05, T11, T22, T23 and T29 (disagreements or an ambiguous claim, and T29 duplicated T10), and also T27 and T30, which were invented "internal/unpublished" claims with made-up numbers. The new claims are real public events or facts. The new `NOT ENOUGH DATA` claims are cases where open sources disagree or give no exact figure.
+- **Reason:** A `NOT ENOUGH DATA` claim has to be verifiable in principle, and open reliable sources must disagree or stay silent. We did not want to make up claims only to reach 10 per verdict.
+- **Process:** The new claims are labelled separately by each of us and have not been run through the agent.
+- **Consequences:**
+  - Per-class results are less balanced: `NOT ENOUGH DATA` has 6 claims, so one claim moves its score by about 17 points. We report counts (such as 4 of 6) and do not rank the verdicts.
+  - The README and the results report must state the 12/12/6 balance and the 30-claim size.
