@@ -128,7 +128,21 @@ The evaluation measures how often a system gives the right verdict on claims tha
 ### Claim sets
 
 - **Development set** (`evaluation/dev_claims.csv`): 10 claims. We use only these claims to improve the agent and its prompt.
-- **Test set** (`evaluation/claims_test.csv`): claims used only for the final measurement. Both team members label every test claim independently, without seeing each other's labels (`evaluation/labels_eldos.csv`, `evaluation/labels_aidos.csv`). The rules are in `evaluation/LABELING.md`. We do not use the test set to tune the agent. After the freeze (task V8) we do not change the agent code, prompt, limits or test set.
+- **Test set** (`evaluation/claims_test.csv`): claims used only for the final measurement. We do not use the test set to tune the agent. After the freeze (task V8, tag `freeze-v8`) we do not change the agent code, prompt, limits or test set.
+
+### Test set
+
+- **Size: 30 claims, not the 50+ promised in `PROPOSAL.md`.** The task for a larger set (V6) was cut because there was not enough time to write, source and label 21 more claims before the freeze (DECISIONS.md, entry 55).
+- **Balance: 12 `TRUE`, 12 `FALSE` and 6 `NOT ENOUGH DATA`**, not 10 per verdict. A `NOT ENOUGH DATA` claim must be checkable in principle, with open reliable sources that disagree or stay silent, and we did not want to invent claims only to reach 10 (entry 56).
+- **Fresh claims:** 13 of the 30 claims (`fresh = yes` in `evaluation/claims_test.csv`) are about events after the knowledge cutoff of the model, which we recorded as March 2026, so their event date is 2026-04-01 or later (entry 46). The other 17 are older.
+- Both decisions (30 claims, 12/12/6) were made before the freeze and before any test result existed.
+
+### Labelling
+
+- Both team members labelled every test claim independently, without seeing each other's labels (`evaluation/labels_eldos.csv`, `evaluation/labels_aidos.csv`). The rules are in `evaluation/LABELING.md`.
+- In the first independent pass, before any replacement, we agreed on 27 of 30 claims (90%), Cohen's kappa 0.84. The 3 disagreements were T11, T22 and T23.
+- We replaced the disputed claims and some other claims (see entry 56). A fourth disagreement, on a later candidate for T30, appeared in a second round after the replacements, so entry 56 lists 4 disagreements in total. All new claims were labelled separately by each of us.
+- In the final test set the labels of both members agree on all 30 claims. The new claims were not run through the agent before the freeze (entries 56, 57).
 
 ### Systems
 
@@ -158,12 +172,25 @@ python -m evaluation.run_eval metrics --run-id dev-agent
 
 Use `--system baseline-nosearch` or `--system baseline-search` to run a baseline.
 
+### Final run plan
+
+The final run (V9) uses the frozen test set only (entry 57):
+
+- the `agent` system is run **twice**, because a single run is noisy;
+- `baseline-nosearch` and `baseline-search` are run **once** each.
+
+Every metric is reported together with the number of claims behind it. Nothing is tuned after the test results are seen. If a bug in the agent is fixed after the freeze, the whole final run is repeated and this is reported.
+
 ### Results
 
-*Filled after the final run (V10).*
+> **PLACEHOLDER. No results yet.** This section is filled after the final run (V9) and the analysis (V10). It will contain: overall accuracy, accuracy per verdict as counts (such as 4 of 6), the confusion matrix, fresh against older claims, the comparison with both baselines, time and requests per claim, and the manual check of cited links.
 
 ## 6. Limitations
 
+- **The test set is small: 30 claims instead of 50+.** Overall accuracy has a margin of about ±14 points (about ±11 with 51 claims). Only a large gap to a baseline is convincing (PLAN.md, "What the test set size changes", entry 55).
+- **Per-class results are less reliable.** There are 12 `TRUE`, 12 `FALSE` and 6 `NOT ENOUGH DATA` claims, so one claim moves the score of a class by about 8 points, and by about 17 points for `NOT ENOUGH DATA`. We report counts (such as 4 of 6) and do not rank the verdicts. Fresh against older claims is only an illustration (entries 55, 56).
+- **The agent can finish with a quote from a page it did not read.** For example, after two page reads that failed with HTTP 403, the agent finished with `TRUE` and a quote from a page it never read. The quote check marks such a quote as not found, and the verdict rules lower the verdict to `NOT ENOUGH DATA`. So it can only lower a verdict, never raise it, but the agent may answer `NOT ENOUGH DATA` for a claim it could have settled by reading another page. This is a known limitation and we did not change the agent (entry 54).
+- **Pages that answer HTTP 403 are not worked around.** The page reader keeps its honest User-Agent and does not bypass site protection (entry 54).
 - **The quote check shows only that a quote is on the page.** It does not show that the quote supports the agent's verdict, that its context is kept, or that the source is right. The model decides what a quote means, and it can be wrong. The results report includes a manual check of cited links.
 - The agent works with claims in **English** only.
 - It uses **free quotas** of Gemini and Tavily. A check can end with `ERROR` when a quota is used up, and the limits may change.
