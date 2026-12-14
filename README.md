@@ -183,7 +183,64 @@ Every metric is reported together with the number of claims behind it. Nothing i
 
 ### Results
 
-> **PLACEHOLDER. No results yet.** This section is filled after the final run (V9) and the analysis (V10). It will contain: overall accuracy, accuracy per verdict as counts (such as 4 of 6), the confusion matrix, fresh against older claims, the comparison with both baselines, time and requests per claim, and the manual check of cited links.
+All numbers below are printed by `python -m evaluation.run_eval metrics --run-id <id>`. Every run has 30 claims, no `ERROR` verdicts and no cached results. Labels: `evaluation/labels_eldos.csv`. The agent was run twice (`test-agent-r1`, `test-agent-r2`); each baseline was run once.
+
+**Overall accuracy (30 claims)**
+
+| Run | Correct | Fresh claims (13) | Older claims (17) |
+|---|---|---|---|
+| agent, run 1 | 20 of 30 (66.7%) | 7 of 13 | 13 of 17 |
+| agent, run 2 | 24 of 30 (80.0%) | 11 of 13 | 13 of 17 |
+| baseline-nosearch | 20 of 30 (66.7%) | 7 of 13 | 13 of 17 |
+| baseline-search | 22 of 30 (73.3%) | 9 of 13 | 13 of 17 |
+
+**Correct per label (counts only)**
+
+| Run | TRUE (12) | FALSE (12) | NOT ENOUGH DATA (6) |
+|---|---|---|---|
+| agent, run 1 | 8 of 12 | 10 of 12 | 2 of 6 |
+| agent, run 2 | 9 of 12 | 12 of 12 | 3 of 6 |
+| baseline-nosearch | 7 of 12 | 10 of 12 | 3 of 6 |
+| baseline-search | 12 of 12 | 10 of 12 | 0 of 6 |
+
+**Confusion matrices** (rows: label, columns: verdict; the `ERROR` column is 0 in every run)
+
+| agent, run 1 | TRUE | FALSE | NOT ENOUGH DATA |
+|---|---|---|---|
+| TRUE | 8 | 0 | 4 |
+| FALSE | 0 | 10 | 2 |
+| NOT ENOUGH DATA | 2 | 2 | 2 |
+
+| agent, run 2 | TRUE | FALSE | NOT ENOUGH DATA |
+|---|---|---|---|
+| TRUE | 9 | 0 | 3 |
+| FALSE | 0 | 12 | 0 |
+| NOT ENOUGH DATA | 1 | 2 | 3 |
+
+| baseline-nosearch | TRUE | FALSE | NOT ENOUGH DATA |
+|---|---|---|---|
+| TRUE | 7 | 3 | 2 |
+| FALSE | 1 | 10 | 1 |
+| NOT ENOUGH DATA | 1 | 2 | 3 |
+
+| baseline-search | TRUE | FALSE | NOT ENOUGH DATA |
+|---|---|---|---|
+| TRUE | 12 | 0 | 0 |
+| FALSE | 0 | 10 | 2 |
+| NOT ENOUGH DATA | 3 | 3 | 0 |
+
+**Mean cost per claim (30 claims each)**
+
+| Run | Seconds | LLM requests | Searches |
+|---|---|---|---|
+| agent, run 1 | 20.1 | 4.2 | 1.6 |
+| agent, run 2 | 25.7 | 4.5 | 1.9 |
+| baseline-nosearch | 4.1 | 1.0 | 0.0 |
+| baseline-search | 6.2 | 1.0 | 1.0 |
+
+**What we can say.** The four runs scored between 20 and 24 correct out of 30. The two runs of the same agent differ by 4 claims (20 and 24), which is as large as the gap between the agent and the baselines. With 30 claims the margin is about ±14 points (entry 55), so **we do not see a clear accuracy advantage of the agent over the baselines**. We do not pick a best run. The agent uses more time and requests per claim than both baselines. The split into fresh and older claims is only an illustration (entries 55, 56): the fresh-claims count changes from 7 to 11 between the two agent runs.
+
+The manual check of cited links (V10) is not done yet. It will be added here.
 
 ## 6. Limitations
 
