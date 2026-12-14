@@ -1,0 +1,61 @@
+{
+  "claims": 30,
+  "overall": {
+    "correct": 24,
+    "claims": 30
+  },
+  "per_label": {
+    "TRUE": {
+      "correct": 9,
+      "claims": 12
+    },
+    "FALSE": {
+      "correct": 12,
+      "claims": 12
+    },
+    "NOT ENOUGH DATA": {
+      "correct": 3,
+      "claims": 6
+    }
+  },
+  "fresh": {
+    "correct": 11,
+    "claims": 13
+  },
+  "older": {
+    "correct": 13,
+    "claims": 17
+  },
+  "fresh_unknown": 0,
+  "confusion": {
+    "TRUE": {
+      "TRUE": 9,
+      "FALSE": 0,
+      "NOT ENOUGH DATA": 3,
+      "ERROR": 0
+    },
+    "FALSE": {
+      "TRUE": 0,
+      "FALSE": 12,
+      "NOT ENOUGH DATA": 0,
+      "ERROR": 0
+    },
+    "NOT ENOUGH DATA": {
+      "TRUE": 1,
+      "FALSE": 2,
+      "NOT ENOUGH DATA": 3,
+      "ERROR": 0
+    }
+  },
+  "cost": {
+    "claims": 30,
+    "mean": {
+      "seconds": 25.7,
+      "llm_requests": 4.5,
+      "input_tokens": 17349.3,
+      "output_tokens": 308.1,
+      "searches": 1.9,
+      "search_credits": 1.9
+    }
+  }
+}

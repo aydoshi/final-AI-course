@@ -1,0 +1,20 @@
+{
+  "system": "baseline-search",
+  "claims": "evaluation/claims_test.csv",
+  "labels": "evaluation/labels_eldos.csv",
+  "started_at": "2026-12-14T18:17:34.073331+00:00",
+  "excluded_domains": [
+    "snopes.com",
+    "politifact.com",
+    "factcheck.org",
+    "fullfact.org",
+    "leadstories.com",
+    "checkyourfact.com",
+    "truthorfiction.com",
+    "africacheck.org",
+    "factcheck.afp.com",
+    "healthfeedback.org",
+    "climatefeedback.org",
+    "sciencefeedback.co"
+  ]
+}
