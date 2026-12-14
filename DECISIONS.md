@@ -573,7 +573,7 @@ Reasons come from those files, the proposal, the course requirements or our plan
 ### 56. Test set balance changed from 10/10/10 to 12/12/6
 
 - **Decision:** The 30-claim test set has 12 `TRUE`, 12 `FALSE` and 6 `NOT ENOUGH DATA` claims instead of 10 per verdict. This updates entry 55, which said "10 per verdict". The decision is made before the freeze (V8) and before any test result exists, as entry 17 requires.
-- **What happened:** After the independent labelling (V2), we agreed on 27 of 30 labels (90%, Cohen's kappa 0.84). We replaced T05, T11, T22, T23 and T29 (disagreements or an ambiguous claim, and T29 duplicated T10), and also T27 and T30, which were invented "internal/unpublished" claims with made-up numbers. The new claims are real public events or facts. The new `NOT ENOUGH DATA` claims are cases where open sources disagree or give no exact figure.
+- **What happened:** After the independent labelling (V2), we disagreed on 4 of 30 labels (T11, T22, T23 and T30). We replaced the four disputed claims (T11, T22, T23, T30). We replaced three more claims for other reasons: T05 to fix the label balance, T29 because it duplicated T10 (penicillin), and T27 because it was an invented claim with made-up numbers. The new claims are real public events or facts. The new `NOT ENOUGH DATA` claims are cases where open sources disagree or give no exact figure.
 - **Reason:** A `NOT ENOUGH DATA` claim has to be verifiable in principle, and open reliable sources must disagree or stay silent. We did not want to make up claims only to reach 10 per verdict.
 - **Process:** The new claims are labelled separately by each of us and have not been run through the agent.
 - **Consequences:**
