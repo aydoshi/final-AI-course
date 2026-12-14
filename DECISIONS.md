@@ -579,3 +579,40 @@ Reasons come from those files, the proposal, the course requirements or our plan
 - **Consequences:**
   - Per-class results are less balanced: `NOT ENOUGH DATA` has 6 claims, so one claim moves its score by about 17 points. We report counts (such as 4 of 6) and do not rank the verdicts.
   - The README and the results report must state the 12/12/6 balance and the 30-claim size.
+
+### 57. Freeze (V8)
+
+- **Decision:** The agent code, prompt, limits, evaluation scripts and test set are frozen at commit `0b8a1afbaba2adcec558e50d1ee2f901f36abbcc` (`0b8a1af`). The last commit that changed a file in the "Agent", "Evaluation scripts" or "Dependencies" groups below is `09c1c40237e22c59f09bdcdd92b8c76f5b4b26f1` ("Baselines: add today's date to first message"); `git log 09c1c40..0b8a1af` shows no later commit that touches any of those files. From now on the files below do not change (`AGENTS.md`, evaluation rules). If a bug in the agent is fixed after the freeze, the whole final run is repeated and this is reported (`PLAN.md`, V9).
+- **Model:** `gemini-3.5-flash-lite` (`MODEL_NAME` in `factcheck/config.py`), the same for the agent and both baselines.
+- **Limits** (`factcheck/config.py`):
+  - Agent per claim: `MAX_LLM_CALLS = 6` (the last call is reserved for finish), `MAX_SEARCHES = 3`, `MAX_PAGES = 6` (read_page attempts; failed attempts count, refusals and repeats do not).
+  - Search: `SEARCH_DEPTH = "basic"`, `SEARCH_MAX_RESULTS = 5`, `SEARCH_TIMEOUT_SECONDS = 20`.
+  - Gemini: `LLM_TIMEOUT_SECONDS = 60`.
+  - Retries: `MAX_RETRIES = 3`, `RETRY_WAITS_SECONDS = (2, 4, 8)`, `MAX_RETRY_WAIT_SECONDS = 60`.
+  - Quote check: `MIN_QUOTE_WORDS = 3`.
+  - Page reader: `PAGE_MAX_CHARS = 8000`, `PAGE_TIMEOUT_SECONDS = 15`, `PAGE_MAX_BYTES = 2_000_000`, `PAGE_MAX_REDIRECTS = 5`.
+  - Cache: `CACHE_VERSION = 1`. `MAX_CLAIM_CHARS = 500` applies only to the Streamlit page.
+- **Prompt version:** `SYSTEM_PROMPT` in `factcheck/agent.py` as of the V7 prompt tuning (entry 52). The file was last changed in commit `bb784bb33e5165a72a6cc76a393462e9f0b836a7` ("Tune the agent prompt and add today's date (V7)"); its blob hash at the freeze is `441a2220734c113a7ba1b1c4ed4bc5b515becdaa`. The baseline prompts `NOSEARCH_PROMPT` and `SEARCH_PROMPT` are frozen with `evaluation/baselines.py` (entry 53).
+- **Test set and labels** (blob hashes from `git rev-parse 0b8a1af:<path>`):
+  - `evaluation/claims_test.csv`: `e028e4b8ae922eb1e47da4077cdf8b375ac56cc4`
+  - `evaluation/labels_eldos.csv`: `3e3e552abf9fae66fb1749f3a4336d9e08fe2460`
+  - `evaluation/labels_aidos.csv`: `9f4a1e2bc180ebc6f519dfd4c490f6935c5a2a2a`
+- **Reference labels:** The reference labels are the agreed labels of both members. We compared the two label files and they agree on all 30 claims. The files are not identical (their blob hashes differ); only their labels agree. The final run uses `labels_eldos.csv` as its `--labels` input file; `labels_aidos.csv` is kept as the second, independent labelling.
+  - **Check before V9:** the `id` and `label` columns of `labels_eldos.csv` and `labels_aidos.csv` are compared. If any id or label differs, V9 does not start.
+- **Test set size and balance:** V6 is cut (entry 55), so the set has 30 claims. The balance is 12 `TRUE`, 12 `FALSE` and 6 `NOT ENOUGH DATA` (entry 56).
+- **New decision: the agent is run twice, each baseline once.**
+  - **Reason:** In V7 the three rounds on the same 10 dev claims gave 7, 8 and 6 correct of 10 (entry 52), so the result of a single run can be luck. Entry 52 suggested this for V9.
+  - **Reporting:** Both agent runs are reported, each with its own numbers and the number of claims behind them. Neither run is picked as the better one, and they are not merged into a best-of result.
+  - **Budget:** `PLAN.md` budgets up to 240 Gemini requests, without retries, for one run of the agent and both baselines on 30 claims. The second agent run adds up to 180 more (30 claims x 6 calls), so the final run is up to 420 Gemini requests without retries.
+  - **Cache:** Each run uses its own `--run-id`, and the evaluation cache lives in the run folder (`evaluation/run_eval.py`), so the second agent run does not reuse checks, searches or pages from the first one. It also spends its own Tavily credits: up to 90 searches (30 claims x 3).
+  - **Run order:** agent run 1, then baseline-nosearch, then baseline-search, then agent run 2. This order is our decision; `PLAN.md` sets no run order. If a quota stop happens, the run pauses and resumes after the quota resets.
+- **Frozen files:**
+  - Agent: `factcheck/__init__.py`, `factcheck/agent.py`, `factcheck/cache.py`, `factcheck/config.py`, `factcheck/llm.py`, `factcheck/quotes.py`, `factcheck/reader.py`, `factcheck/retry.py`, `factcheck/schemas.py`, `factcheck/search.py`, `factcheck/verdict.py`
+  - Evaluation scripts: `evaluation/baselines.py`, `evaluation/metrics.py`, `evaluation/records.py`, `evaluation/run_eval.py`, `evaluation/systems.py`
+  - Test set and labels: `evaluation/claims_test.csv`, `evaluation/labels_eldos.csv`, `evaluation/labels_aidos.csv`
+  - Dependencies: `requirements.txt`
+- **Not frozen:** `cli.py`, `app.py`, the tests, the documentation and the results. `cli.py` and `app.py` only call `run_agent` and contain no agent logic, so a change there does not change the evaluated system.
+- **Consequences:**
+  - V9 can start once this entry is committed and the freeze is tagged.
+  - The extra agent run costs up to 180 Gemini requests and up to 90 Tavily searches that are not in the `PLAN.md` budget table. If the quota stops the second run, it pauses and resumes later, as `PLAN.md` says for any quota stop.
+  - Quota: in `PLAN.md` (F3 table) the 210–449 range is a value of the Gemini daily limit, not a size of the run; it is not a rule for a run of 420 requests. F3 measured 500 requests per day, reset at midnight Pacific time (entry 28). That meets the "450 or more" row, for which `PLAN.md` expects the final run in one quota period. Up to 420 requests without retries leave at most 80 of the 500 for retries. Entry 28 says the limits are checked again before the final run.
