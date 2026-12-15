@@ -616,3 +616,11 @@ Reasons come from those files, the proposal, the course requirements or our plan
   - V9 can start once this entry is committed and the freeze is tagged.
   - The extra agent run costs up to 180 Gemini requests and up to 90 Tavily searches that are not in the `PLAN.md` budget table. If the quota stops the second run, it pauses and resumes later, as `PLAN.md` says for any quota stop.
   - Quota: in `PLAN.md` (F3 table) the 210–449 range is a value of the Gemini daily limit, not a size of the run; it is not a rule for a run of 420 requests. F3 measured 500 requests per day, reset at midnight Pacific time (entry 28). That meets the "450 or more" row, for which `PLAN.md` expects the final run in one quota period. Up to 420 requests without retries leave at most 80 of the 500 for retries. Entry 28 says the limits are checked again before the final run.
+
+### 58. Quotes from search snippets in the final run (V10)
+
+- **What was seen:** The agent sometimes cites a search snippet for a page it could not read. The quote check correctly sets `found_on_page` to false and downgrades the verdict. This caused 3 of 10 wrong answers in run 1 and 3 of 6 in run 2 (`evaluation/ANALYSIS.md`, section 3a). It is the failure described in entry 54.
+- **How it was noticed:** In the V10 error analysis, by comparing the quotes with the stored page texts and search results of both agent runs.
+- **Decision:** The agent is frozen (`freeze-v8`), so this is not fixed and is listed as a limitation.
+- **Also recorded:** 11 of 30 verdicts differ between agent run 1 and run 2 (`evaluation/ANALYSIS.md`, section 3b).
+- **Manual link check:** `evaluation/results/link_check.csv`.

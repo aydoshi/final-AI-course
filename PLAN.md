@@ -271,7 +271,7 @@ The page only displays what `run_agent` returns. It contains no agent logic.
   - Fix the agent code, prompt, limits and test set
 - [ ] **V9. Final run** (P0, M; depends on: V8)
   - Run the agent and every baseline we kept on the frozen test set
-- [ ] **V10. Analysis** (P0, M; depends on: V9)
+- [x] **V10. Analysis** (P0, M; depends on: V9)
   - Check up to 20 cited links by hand
   - Describe typical errors and write the results report
 
