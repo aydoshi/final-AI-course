@@ -269,7 +269,7 @@ The page only displays what `run_agent` returns. It contains no agent logic.
 - [x] **V8. Freeze** (P0, S; depends on: V2, V3, V4)
   - Finish or cut V5, V6 and V7 first
   - Fix the agent code, prompt, limits and test set
-- [ ] **V9. Final run** (P0, M; depends on: V8)
+- [x] **V9. Final run** (P0, M; depends on: V8)
   - Run the agent and every baseline we kept on the frozen test set
 - [x] **V10. Analysis** (P0, M; depends on: V9)
   - Check up to 20 cited links by hand
