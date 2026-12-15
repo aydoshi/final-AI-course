@@ -25,6 +25,8 @@ Correct verdicts out of claims. Source: `metrics.json` of each run.
 | Baseline without search (`nosearch`) | 20 / 30 | 7 / 12 | 10 / 12 | 3 / 6 |
 | Baseline with one search (`search`) | 22 / 30 | 12 / 12 | 10 / 12 | 0 / 6 |
 
+Fresh and older claims (correct / claims, `fresh` and `older` in `metrics.json`; same numbers as in the README): `r1` 7 / 13 and 13 / 17, `r2` 11 / 13 and 13 / 17, `nosearch` 7 / 13 and 13 / 17, `search` 9 / 13 and 13 / 17. All four runs score the same on older claims; the differences are on fresh claims.
+
 Mean cost per claim over 30 claims. Source: `cost.mean` in `metrics.json` of each run.
 
 | Run | Seconds | LLM requests | Input tokens | Output tokens | Searches |
@@ -81,7 +83,20 @@ T17 in detail (`details.steps` in `r1` and `r2`):
 
 In the manual check the ESPN link from `r1` opens and the quote is on the page (`link_check.csv`, T17). So the problem was access to the page, not an invented quote.
 
-Other `found_on_page: false` quotes do not follow this pattern: in T02, T20 and T23 (`r1`) and T23 (`r2`) the page was read, and in T30 (`r1`) the page was never opened and the quote is not in the stored snippet (`results.jsonl`, `cache/searches/`).
+**Second subtype: the page was read, but the quote wording differs slightly.** The agent read the page and the quote is a close paraphrase of the page text, so the exact-match check gave `found_on_page: false` and the code downgraded the proposed verdict to NOT ENOUGH DATA. Source: `quotes`, `details.proposed_verdict` in `results.jsonl`.
+
+| Run | Claim | Label | Proposed → final | Effect |
+|---|---|---|---|---|
+| `r1` | T02 | TRUE | TRUE → NOT ENOUGH DATA | correct TRUE turned into a wrong answer |
+| `r1` | T20 | TRUE | TRUE → NOT ENOUGH DATA | correct TRUE turned into a wrong answer |
+| `r1` | T23 | NOT ENOUGH DATA | TRUE → NOT ENOUGH DATA | final answer matches the label |
+| `r2` | T23 | NOT ENOUGH DATA | TRUE → NOT ENOUGH DATA | final answer matches the label |
+
+T20 in detail: the `r1` quotes are "Release 2026-11-09" and "Released 2026-11-09". By hand the quote is `partly` on the page and `partly` supports the verdict, because a word differs and the model is not named in the quote (`link_check.csv`). Both quotes got `found_on_page: false` and the verdict became NOT ENOUGH DATA (`r1/results.jsonl`). In `r2` the quote names the model and the date, was found on the page, and the verdict was TRUE (`r2/results.jsonl`).
+
+In T23 the downgrade happened to match the label, so it did no harm there. In T02 and T20 it cost 2 of the 10 wrong answers in `r1`.
+
+One more `found_on_page: false` case does not fit either subtype: in T30 (`r1`) the page was never opened and the quote is not in the stored snippet (`results.jsonl`, `cache/searches/`).
 
 ### b) Verdict instability between agent runs
 
@@ -102,12 +117,12 @@ T13 was answered FALSE by all four runs.
 
 ### d) A quote that is real but weaker than the claim
 
-The quote is on the page, but it does not cover everything the claim states. Source: `link_check.csv` (run 1, first quote) and `quotes` in `results.jsonl`.
+The quote is on the page, but it does not cover everything the claim states. This can happen even when the verdict is right (T16), so a weak quote is not always a wrong answer. Source: `link_check.csv` (run 1, first quote) and `quotes` in `results.jsonl`.
 
 - **T13** ("Exactly 18,000 soldiers were killed at the Battle of Waterloo", label NOT ENOUGH DATA). `r1` answered FALSE. Its first quote is on the page, but by hand it does not support the verdict: it "covers only French losses and all figures are approximate" (`link_check.csv`). `r2` also answered FALSE with a quote of approximate totals ("Total: 24,000 …") that was found on the page (`r2/results.jsonl`).
 - **T15** ("Exactly 50,000,000 people … died during the 1918 influenza pandemic", label NOT ENOUGH DATA). `r1` answered FALSE with a quote that gives a range of 17 to 100 million; by hand it does not support the verdict (`link_check.csv`). In `r2` the model also proposed FALSE, but its only quote had the stance `supports`, and the final verdict became NOT ENOUGH DATA (`r2/results.jsonl`).
-- **T16** ("Alexander Zverev won the 2026 US Open men's singles final on September 13, 2026", label TRUE). The first quote in `r1` names the winner and the final but not the date: `quote_supports` is `partly`, "date not in quote" (`link_check.csv`). `r1` also has a second quote from the same page, "| Date | September 13, 2026 |", found on the page, and the verdict was TRUE (`r1/results.jsonl`). The link check did not look at that second quote.
-- **T20** ("Anthropic released its Claude Fable 5.2 language model on November 9, 2026", label TRUE). The `r1` quotes are "Release 2026-11-09" and "Released 2026-11-09". By hand the quote is `partly` on the page and `partly` supports the verdict, because a word differs and the model is not named in the quote (`link_check.csv`). The code set `found_on_page: false` for both quotes and the verdict became NOT ENOUGH DATA (`r1/results.jsonl`). In `r2` the quote names the model and the date, was found on the page, and the verdict was TRUE (`r2/results.jsonl`).
+- **T16** ("Alexander Zverev won the 2026 US Open men's singles final on September 13, 2026", label TRUE). The `r1` verdict TRUE is correct; only the first quote is weaker than the claim. The first quote in `r1` names the winner and the final but not the date: `quote_supports` is `partly`, "date not in quote" (`link_check.csv`). `r1` also has a second quote from the same page, "| Date | September 13, 2026 |", found on the page, and the verdict was TRUE (`r1/results.jsonl`). The link check did not look at that second quote.
+- **T20** is also a weak quote (a word differs, the model is not named), but there it caused a wrong answer, so it is explained in section 3a.
 
 ## 4. Limitations
 
