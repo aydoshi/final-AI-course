@@ -240,7 +240,7 @@ All numbers below are printed by `python -m evaluation.run_eval metrics --run-id
 
 **What we can say.** The four runs scored between 20 and 24 correct out of 30. The two runs of the same agent differ by 4 claims (20 and 24), which is as large as the gap between the agent and the baselines. With 30 claims the margin is about ±14 points (entry 55), so **we do not see a clear accuracy advantage of the agent over the baselines**. We do not pick a best run. The agent uses more time and requests per claim than both baselines. The split into fresh and older claims is only an illustration (entries 55, 56): the fresh-claims count changes from 7 to 11 between the two agent runs.
 
-The manual check of cited links (V10) is not done yet. It will be added here.
+**Manual check of cited links (V10).** We opened 20 cited links by hand, 10 each, from agent run 1 (first quote of the first 20 claims that have a quote; not a random sample). All 20 links opened. The quote was fully on the page in 17 cases and partly in 3. The quote fully supported the verdict in 15 cases, partly in 3 and not at all in 2 (T13 and T15: approximate figures for exact claims). Typical errors and their counts are in `evaluation/ANALYSIS.md`.
 
 ## 6. Limitations
 

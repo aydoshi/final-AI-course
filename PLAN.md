@@ -313,7 +313,7 @@ Margins are approximate 95% intervals at 80% accuracy. Claims per verdict are sm
 
 ### Stage D. Documentation and release
 
-- [ ] **D1. README** (P0, M; depends on: V10)
+- [x] **D1. README** (P0, M; depends on: V10)
   - What the product does, setup, usage, results, limitations
   - Name all libraries, services and outside code
 - [ ] **D2. Process files** (P0, M; depends on: V10)
