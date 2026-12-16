@@ -349,15 +349,15 @@ If stage U is kept, it is finished before D1.
 
 ### In the repository at `v1.0`
 
-- [ ] A claim can be checked end to end
-- [ ] The evaluation results include at least one baseline
-- [ ] All tests pass
-- [ ] The README works on a clean machine
-- [ ] `PLAN.md`, `AGENTS.md`, `DECISIONS.md` and `REFLECTION.md` are complete
-- [ ] `agent-logs/` has 3 to 5 real sessions with the coding agent
-- [ ] The history has commits from every member (course requirement)
-- [ ] No keys in the git history
-- [ ] Instructors can open the repository (if private, `unreal-kz` is added)
+- [x] A claim can be checked end to end
+- [x] The evaluation results include at least one baseline
+- [x] All tests pass
+- [x] The README works on a clean machine
+- [x] `PLAN.md`, `AGENTS.md`, `DECISIONS.md` and `REFLECTION.md` are complete
+- [x] `agent-logs/` has 3 to 5 real sessions with the coding agent
+- [x] The history has commits from every member (course requirement)
+- [x] No keys in the git history
+- [x] Instructors can open the repository (if private, `unreal-kz` is added)
 
 ### Outside the repository
 
