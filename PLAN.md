@@ -322,7 +322,7 @@ Margins are approximate 95% intervals at 80% accuracy. Claims per verdict are sm
   - 3 to 5 key sessions in `agent-logs/`
 - [x] **D3. Clean install** (P0, S; depends on: D1)
   - Follow the README in a new folder and a new environment
-- [ ] **D4. Release** (P0, S; depends on: D2, D3)
+- [x] **D4. Release** (P0, S; depends on: D2, D3)
   - Run all tests and check the git history for keys
   - Tag `v1.0`
 - [ ] **D5. Defense** (P0, M; depends on: D4)
