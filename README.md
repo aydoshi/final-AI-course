@@ -107,11 +107,15 @@ python cli.py "The Eiffel Tower is in Paris." --no-cache
 
 The command exits with code 0 when the agent gave a verdict, 1 for `ERROR`, and 2 for wrong usage.
 
+You may see a harmless `DependencyWarning` about PySocks. It only says that an optional proxy library is not installed. Ignore it.
+
 Start the Streamlit page. It opens in your browser:
 
 ```powershell
 streamlit run app.py
 ```
+
+The first time you start Streamlit, it asks for an email address in the terminal. Press Enter to leave it empty.
 
 Run the tests. The tests use fakes for Gemini, Tavily and web pages, so they need no network and no keys:
 

@@ -320,7 +320,7 @@ Margins are approximate 95% intervals at 80% accuracy. Claims per verdict are sm
   - `REFLECTION.md`, 1 to 2 pages
   - Final check of `DECISIONS.md`, including where the coding agent was wrong
   - 3 to 5 key sessions in `agent-logs/`
-- [ ] **D3. Clean install** (P0, S; depends on: D1)
+- [x] **D3. Clean install** (P0, S; depends on: D1)
   - Follow the README in a new folder and a new environment
 - [ ] **D4. Release** (P0, S; depends on: D2, D3)
   - Run all tests and check the git history for keys
