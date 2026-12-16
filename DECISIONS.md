@@ -117,6 +117,7 @@ Reasons come from those files, the proposal, the course requirements or our plan
 - **Decision:** 30 claims (10 per verdict) are P0. Extending the set to 51 (17 per verdict) is P1.
 - **Reason:** The proposal promises 50+ claims, but the final run must stay possible if optional work is cut.
 - **Consequences:** With 30 claims, the margin for overall accuracy grows from about ±11 to ±14 points, and we cannot rank the verdicts by accuracy. A reduction is decided before the freeze and recorded here.
+- **Update:** the final test set has 30 claims, see entries 55 and 56.
 
 ### 18. Two baselines, one required
 
@@ -624,3 +625,15 @@ Reasons come from those files, the proposal, the course requirements or our plan
 - **Decision:** The agent is frozen (`freeze-v8`), so this is not fixed and is listed as a limitation.
 - **Also recorded:** 11 of 30 verdicts differ between agent run 1 and run 2 (`evaluation/ANALYSIS.md`, section 3b).
 - **Manual link check:** `evaluation/results/link_check.csv`.
+
+### 59. Where the agents were wrong
+
+This entry only collects mistakes already recorded above or in `agent-logs/`. "Coding agent" is Claude Code; "FactCheck agent" is our agent with Gemini.
+
+- **Entry 26, planning error:** In the first plan, the final evaluation run depended on tasks that the same plan allowed us to cut. We noticed the contradiction when checking the dependencies, and the plan was corrected.
+- **Entry 33, coding agent:** While planning A2, the coding agent said that Gemini 3 models require thought signatures to be sent back in function-calling history. We asked for the documentation page, and the pages did not state this requirement for `generateContent`.
+- **Entry 40, coding agent (E1 plan):** It proposed to take the redirect target from httpx's `response.next_request`. A test showed that httpx quietly percent-encodes a malformed `Location`, so the bad URL would pass our check. The code now reads the raw `Location` header and resolves it with `urljoin`.
+- **Entry 52, FactCheck agent:** Quotes written from memory or paraphrased: dev-05 in all three rounds and dev-02 in round 2. The quote check and the verdict rules caught them and lowered those verdicts to `NOT ENOUGH DATA`.
+- **Entry 54, FactCheck agent:** In a manual run, both page reads failed (HTTP 403), and the agent finished with `TRUE` and a quote from a page it had not read. The quote check marked the quote as not found, and the verdict became `NOT ENOUGH DATA`.
+- **Entry 57, coding agent:** The draft of entry 57 said that the commits after `09c1c40` changed only CSV files, `DECISIONS.md`, `PLAN.md` and `.gitignore`, but `app.py` and `tests/test_app.py` had changed (U2, U3). It was caught during review and corrected before the commit (`agent-logs/session-09-freeze-final-run.md`).
+- **Entry 58, FactCheck agent:** In the final run, the agent sometimes cited a search snippet for a page it could not read. The quote check set `found_on_page` to false and downgraded the verdict: 3 of 10 wrong answers in run 1 and 3 of 6 in run 2.
