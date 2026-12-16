@@ -1,4 +1,4 @@
-# REFLECTION (Eldos) - DRAFT, edit until it sounds like you
+# REFLECTION (Eldos)
 
 ## What I delegated
 - Test set (V1): I owned the 30 test claims. My partner and I picked and labelled the claims ourselves; the agent only helped with the labelling rules, the file format and checks.
