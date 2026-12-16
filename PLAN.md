@@ -361,7 +361,7 @@ If stage U is kept, it is finished before D1.
 
 ### Outside the repository
 
-- [ ] The link to the `v1.0` commit is submitted
+- [x] The link to the `v1.0` commit is submitted
 - [ ] A defense slot is booked
 - [ ] The backup video is recorded and submitted
 - [ ] Each member can explain their own part and how the whole system works
